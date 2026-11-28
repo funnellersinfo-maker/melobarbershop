@@ -17,13 +17,13 @@ import { cn } from "@/lib/utils";
 import { cop } from "@/lib/money";
 import { dateKeyInBogota, partsInBogota, DIAS_CORTOS, MESES_CORTOS } from "@/lib/time";
 import {
-  requestOtp, verifyOtp, completeProfile, currentClient, markRegisteredBy,
+  loginWithPhone, completeProfile, currentClient, markRegisteredBy,
   clientHistory, loyaltyProgress, redeemReward, activeMembership,
-  subscribeMembership, customPackagePrice, otpWhatsappLink,
+  subscribeMembership, customPackagePrice,
 } from "@/lib/engines/clients";
 import {
   Sparkles, CalendarDays, History as HistoryIcon, Gift, ShoppingBag, Star, X,
-  CheckCircle2, ChevronLeft, ChevronRight, Sun, Moon, LogOut, Bell, Phone,
+  CheckCircle2, ChevronLeft, ChevronRight, Sun, Moon, LogOut, Bell,
   Crown, Scissors, Plus, Minus, ArrowRight, Wallet,
 } from "lucide-react";
 
@@ -39,32 +39,19 @@ function useClientTheme() {
   return { dark, toggle: () => setDark((d) => !d) };
 }
 
-// ============================================================ AUTENTICACIÓN (OTP)
+// ============================================================ AUTENTICACIÓN (celular)
 function AuthScreen({ onAuthed }: { onAuthed: () => void }) {
   const [phone, setPhone] = useState("");
-  const [stage, setStage] = useState<"PHONE" | "CODE">("PHONE");
-  const [code, setCode] = useState("");
-  const [otpCode, setOtpCode] = useState<string | null>(null); // el código que se envía al negocio
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const admin = getAdminData();
 
-  async function sendOtp() {
+  function enter() {
     setErr("");
     setBusy(true);
-    const r = await requestOtp(phone);
+    const r = loginWithPhone(phone);
     setBusy(false);
     if (!r.ok) { setErr("Escribe un celular válido, por ejemplo 300 123 4567."); return; }
-    setOtpCode(r.code);
-    setStage("CODE");
-  }
-
-  async function checkOtp() {
-    setErr("");
-    setBusy(true);
-    const r = await verifyOtp(phone, code);
-    setBusy(false);
-    if (!r.ok) { setErr("Código incorrecto o vencido. Pídenos uno nuevo."); return; }
     onAuthed();
   }
 
@@ -80,53 +67,22 @@ function AuthScreen({ onAuthed }: { onAuthed: () => void }) {
           <p className="mt-1 text-sm text-cream/60">Tu cuenta personal en la barbería</p>
         </div>
 
-        {stage === "PHONE" ? (
-          <div className="rounded-3xl border border-brass/25 bg-black/30 p-6 backdrop-blur">
-            <h2 className="font-display text-lg font-bold">Ingresa con tu celular</h2>
-            <p className="mt-1 text-xs text-cream/55">Te enviamos un código de verificación para entrar a tu cuenta. Si es tu primera vez, tu cuenta se crea sola.</p>
-            <Input
-              value={phone} onChange={(e) => setPhone(e.target.value)}
-              placeholder="300 123 4567" inputMode="tel" className="mt-4 h-12 border-brass/30 bg-[#211a13] text-base text-cream placeholder:text-cream/30"
-              onKeyDown={(e) => e.key === "Enter" && sendOtp()}
-            />
-            <Button className="mt-4 h-12 w-full bg-brass text-[#15100c] hover:bg-brass/90" disabled={busy} onClick={sendOtp}>
-              Enviarme el código
-            </Button>
-            {err ? <p className="mt-2 text-center text-xs text-red-300">{err}</p> : null}
-            <p className="mt-4 text-center text-[10px] leading-relaxed text-cream/40">
-              Al continuar aceptas nuestros términos de servicio. Tu número solo se usa para tu cuenta; nunca lo compartimos.
-            </p>
-          </div>
-        ) : (
-          <div className="rounded-3xl border border-brass/25 bg-black/30 p-6 backdrop-blur">
-            <h2 className="font-display text-lg font-bold">Verifica tu código</h2>
-            <p className="mt-1 text-xs text-cream/55">
-              Envíanos el código por WhatsApp (se abre tu chat con nosotros) o si estás en la barbería, dínoslo al barbero:
-            </p>
-            {otpCode ? (
-              <div className="mt-3 rounded-2xl border border-brass/30 bg-brass/10 px-4 py-3 text-center">
-                <div className="text-[10px] uppercase tracking-widest text-brass">Tu código</div>
-                <div className="font-display text-3xl font-bold tracking-[0.3em] text-cream">{otpCode}</div>
-                <a href={otpWhatsappLink(otpCode)} target="_blank" rel="noopener noreferrer"
-                  className="mt-2 inline-flex items-center gap-1 text-xs text-[#25D366] hover:underline">
-                  <Phone className="h-3.5 w-3.5" /> Enviarlo por WhatsApp
-                </a>
-              </div>
-            ) : null}
-            <Input
-              value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-              placeholder="6 dígitos" inputMode="numeric" className="mt-4 h-12 border-brass/30 bg-[#211a13] text-center font-display text-xl tracking-[0.4em] text-cream placeholder:text-cream/30"
-              onKeyDown={(e) => e.key === "Enter" && checkOtp()}
-            />
-            <Button className="mt-4 h-12 w-full bg-brass text-[#15100c] hover:bg-brass/90" disabled={busy || code.length !== 6} onClick={checkOtp}>
-              Entrar a mi cuenta
-            </Button>
-            <button className="mt-3 w-full text-center text-xs text-cream/50 hover:text-cream" onClick={() => { setStage("PHONE"); setCode(""); }}>
-              Cambiar número
-            </button>
-            {err ? <p className="mt-2 text-center text-xs text-red-300">{err}</p> : null}
-          </div>
-        )}
+        <div className="rounded-3xl border border-brass/25 bg-black/30 p-6 backdrop-blur">
+          <h2 className="font-display text-lg font-bold">Entra con tu celular</h2>
+          <p className="mt-1 text-xs text-cream/55">Tu número es tu cuenta. Si es tu primera vez, te pedimos tu nombre y se crea al instante.</p>
+          <Input
+            value={phone} onChange={(e) => setPhone(e.target.value)}
+            placeholder="300 123 4567" inputMode="tel" className="mt-4 h-12 border-brass/30 bg-[#211a13] text-base text-cream placeholder:text-cream/30"
+            onKeyDown={(e) => e.key === "Enter" && enter()}
+          />
+          <Button className="mt-4 h-12 w-full bg-brass text-[#15100c] hover:bg-brass/90" disabled={busy} onClick={enter}>
+            Entrar a mi cuenta
+          </Button>
+          {err ? <p className="mt-2 text-center text-xs text-red-300">{err}</p> : null}
+          <p className="mt-4 text-center text-[10px] leading-relaxed text-cream/40">
+            Al continuar aceptas nuestros términos de servicio. Tu número solo se usa para tu cuenta; nunca lo compartimos.
+          </p>
+        </div>
 
         <p className="relative z-10 mt-6 text-center text-[11px] text-cream/40">
           {admin.site.footerPhone} · {admin.site.footerAddress}

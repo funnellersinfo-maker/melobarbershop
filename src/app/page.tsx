@@ -94,7 +94,7 @@ export default function Page() {
 
   // 2.0: la sesión del CLIENTE es la app del cliente, nunca el panel interno
   if (user.role === "CLIENT") {
-    return <ClientApp onExit={() => { setMode("public"); }} />;
+    return <ClientApp onExit={doLogout} />;
   }
 
   return (

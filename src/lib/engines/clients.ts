@@ -1,33 +1,15 @@
 "use client";
 // ============================================================ MOTOR DE CLIENTES 2.0
-// Autenticación OTP por WhatsApp (el código se envía por deep-link a WhatsApp
-// del negocio y se muestra en pantalla; en memoria solo vive el HASH),
-// registro, sesiones, visitas completadas (fidelización), recompensas,
-// membresías y catálogo. Una sola fuente de verdad: la DB compartida.
+// Acceso simple: el celular ES la cuenta. Login/registro en un paso —
+// número; si es nuevo se pide el nombre y listo (sin códigos de
+// verificación). Registro, sesiones, visitas completadas (fidelización),
+// recompensas, membresías y catálogo. Una sola fuente de verdad: la DB
+// compartida.
 
 import {
   getDB, mutateDB, getSession, setSession, cuid, getAdminData,
   type Client, type Reward, type Membership, type MembershipPlan, type Service,
 } from "@/lib/store";
-
-// ---------------- OTP (en memoria: nunca se persiste el código) ----------------
-const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutos
-const OTP_MAX_ATTEMPTS = 5;
-
-type Challenge = {
-  phone: string;
-  codeHash: string;
-  expiresAt: number;
-  attempts: number;
-  rawCode: string; // solo en la sesión actual (se muestra al cliente para enviársela al negocio por WhatsApp)
-};
-
-const challenges = new Map<string, Challenge>();
-
-async function sha256Hex(text: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 
 /** Normaliza a E.164: 3001234567 / +57 300 123 4567 / 573001234567 → +573001234567. */
 export function normalizePhone(input: string): string | null {
@@ -38,87 +20,51 @@ export function normalizePhone(input: string): string | null {
   return null;
 }
 
-/** Crea el reto OTP de 6 dígitos y devuelve el código para enviarlo por WhatsApp. */
-export async function requestOtp(phoneRaw: string): Promise<{ ok: boolean; phone: string | null; code: string | null }> {
+/** Login/registro con el número: entra directo; si no existe, se crea la cuenta (nombre después). */
+export function loginWithPhone(phoneRaw: string): { ok: boolean; client: Client | null; isNew: boolean } {
   const phone = normalizePhone(phoneRaw);
-  if (!phone) return { ok: false, phone: null, code: null };
-  const code = String(Math.floor(100000 + Math.random() * 900000));
-  challenges.set(phone, {
-    phone,
-    codeHash: await sha256Hex(`${phone}:${code}:melo`),
-    expiresAt: Date.now() + OTP_TTL_MS,
-    attempts: 0,
-    rawCode: code,
-  });
-  return { ok: true, phone, code };
-}
-
-/** Link de WhatsApp que el cliente abre para mandarnos su código. */
-export function otpWhatsappLink(code: string): string {
-  const num = getAdminData().site.footerWhatsapp.replace(/\D/g, "");
-  const msg = `Hola, soy el código para activar mi cuenta en MELO BARBERSHOP: ${code}`;
-  return `https://wa.me/${num}?text=${encodeURIComponent(msg)}`;
-}
-
-/** Verifica el código de 6 dígitos. Devuelve el cliente autenticado (lo crea si es nuevo). */
-export async function verifyOtp(phoneRaw: string, code: string): Promise<{ ok: boolean; client: Client | null; name?: string }> {
-  const phone = normalizePhone(phoneRaw);
-  if (!phone) return { ok: false, client: null };
-  const ch = challenges.get(phone);
-  if (!ch || Date.now() > ch.expiresAt) {
-    challenges.delete(phone);
-    return { ok: false, client: null };
-  }
-  if (ch.attempts >= OTP_MAX_ATTEMPTS) {
-    challenges.delete(phone);
-    return { ok: false, client: null };
-  }
-  const hash = await sha256Hex(`${phone}:${code.trim()}:melo`);
-  if (hash !== ch.codeHash) {
-    ch.attempts++;
-    return { ok: false, client: null };
-  }
-  challenges.delete(phone);
+  if (!phone) return { ok: false, client: null, isNew: false };
   const db = getDB();
-  let client = db.clients.find((c) => c.phone === phone) ?? null;
-  const refBarber = typeof window !== "undefined" ? (window as unknown as { __meloRefBarber?: string }).__meloRefBarber : undefined;
-  if (!client) {
-    // registro: el nombre se completa después (onboarding), teléfono = identificador
-    const id = cuid("cl");
+  const existing = db.clients.find((c) => c.phone === phone);
+  if (existing) {
     mutateDB((d) => {
-      d.clients.push({
-        id,
-        firstName: "",
-        lastName: "",
-        phone,
-        pinHash: null,
-        createdAt: new Date().toISOString(),
-        lastLoginAt: new Date().toISOString(),
-        visitsCount: 0,
-        lastVisitAt: null,
-        rewardsAvailable: [],
-        rewardsHistory: [],
-        membershipId: null,
-        notifPrefs: { push: true, promos: true, email: true },
-        theme: "system",
-        registeredByBarberId: refBarber ?? null, // conversión: QR de plataforma del barbero
-        notes: "",
-      });
-    });
-    client = getDB().clients.find((c) => c.phone === phone) ?? null;
-    // conversión registrada: limpiar el origen para no repetirlo en el siguiente registro
-    if (refBarber && typeof window !== "undefined") {
-      (window as unknown as { __meloRefBarber?: string }).__meloRefBarber = undefined;
-    }
-  } else {
-    mutateDB((d) => {
-      const c = d.clients.find((x) => x.id === client!.id);
+      const c = d.clients.find((x) => x.id === existing.id);
       if (c) c.lastLoginAt = new Date().toISOString();
     });
+    setSession({ role: "CLIENT", id: existing.id, name: existing.firstName || "Cliente", phone });
+    return { ok: true, client: existing, isNew: false };
   }
-  if (!client) return { ok: false, client: null };
+  // registro: el teléfono es el identificador; el nombre se completa al instante en la misma pantalla
+  const refBarber = typeof window !== "undefined" ? (window as unknown as { __meloRefBarber?: string }).__meloRefBarber : undefined;
+  const id = cuid("cl");
+  mutateDB((d) => {
+    d.clients.push({
+      id,
+      firstName: "",
+      lastName: "",
+      phone,
+      pinHash: null,
+      createdAt: new Date().toISOString(),
+      lastLoginAt: new Date().toISOString(),
+      visitsCount: 0,
+      lastVisitAt: null,
+      rewardsAvailable: [],
+      rewardsHistory: [],
+      membershipId: null,
+      notifPrefs: { push: true, promos: true, email: true },
+      theme: "system",
+      registeredByBarberId: refBarber ?? null, // conversión: QR de plataforma del barbero
+      notes: "",
+    });
+  });
+  // conversión registrada: limpiar el origen para no repetirlo en el siguiente registro
+  if (refBarber && typeof window !== "undefined") {
+    (window as unknown as { __meloRefBarber?: string }).__meloRefBarber = undefined;
+  }
+  const client = getDB().clients.find((c) => c.id === id) ?? null;
+  if (!client) return { ok: false, client: null, isNew: false };
   setSession({ role: "CLIENT", id: client.id, name: client.firstName || "Cliente", phone });
-  return { ok: true, client, name: client.firstName || "" };
+  return { ok: true, client, isNew: true };
 }
 
 /** Registro paso 2: nombre y apellido del onboarding. */
