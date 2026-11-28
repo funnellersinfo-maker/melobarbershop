@@ -1,0 +1,814 @@
+"use client";
+// ============================================================ PANEL 2.0 — MÓDULOS COMERCIALES
+// Vistas del dueño para el nuevo negocio: CRM de clientes, fidelización
+// (recompensas), membresías y socios, vitrina de productos, promociones del
+// carrusel de la app y campañas de marketing segmentadas.
+
+import { useEffect, useState } from "react";
+import {
+  getDB, mutateDB, audit, cuid, getAdminData, effectiveFooterHours,
+  type Client, type Reward, type MembershipPlan, type Product, type Promo, type Campaign,
+} from "@/lib/store";
+import { useMeloDB, SectionTitle, EmptyState, Chip } from "@/components/melo/ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+import { cop } from "@/lib/money";
+import { fmtDateMedium, partsInBogota, MESES_CORTOS } from "@/lib/time";
+import {
+  Users, Gift, Crown, ShoppingBag, Megaphone, Plus, Trash2, Eye, EyeOff, Star,
+  Phone, TrendingUp, Package, Image as ImageIcon, Video, Send, X, Pencil,
+} from "lucide-react";
+
+function useTick() {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const h = () => setTick((n) => n + 1);
+    window.addEventListener("melo:db-changed", h);
+    return () => window.removeEventListener("melo:db-changed", h);
+  }, []);
+  return tick;
+}
+
+// ============================================================ CRM DE CLIENTES
+export function CrmView() {
+  const tick = useTick();
+  const db = getDB();
+  const clients = [...db.clients].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const members = db.memberships.filter((m) => m.status === "ACTIVE");
+  const [q, setQ] = useState("");
+
+  const filtered = clients.filter((c) => {
+    if (!q.trim()) return true;
+    const t = q.toLowerCase();
+    return c.firstName.toLowerCase().includes(t) || c.lastName.toLowerCase().includes(t) || c.phone.includes(q);
+  });
+
+  return (
+    <div>
+      <SectionTitle title="Clientes (CRM)" sub="Todos los clientes de la app: visitas, recompensas, membresía y quién lo registró." />
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre o celular…" className="max-w-xs" />
+        <Chip className="border-brass/40 text-brass-dark"><Users className="h-3.5 w-3.5" /> {clients.length} clientes</Chip>
+        <Chip className="border-melo/40 text-melo-dark"><Crown className="h-3.5 w-3.5" /> {members.length} socios activos</Chip>
+      </div>
+
+      {filtered.length === 0 ? (
+        <EmptyState title="Sin clientes todavía" sub="Cuando alguien escanee el QR de la plataforma y se registre, aparecerá aquí." />
+      ) : (
+        <div className="overflow-x-auto rounded-2xl border border-ink/10 bg-ivory">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-ink/10 text-left text-xs text-ink-soft">
+                <th className="p-3 font-semibold">Cliente</th>
+                <th className="p-3 font-semibold">Celular</th>
+                <th className="p-3 font-semibold">Visitas</th>
+                <th className="p-3 font-semibold">Recompensas</th>
+                <th className="p-3 font-semibold">Membresía</th>
+                <th className="p-3 font-semibold">Registró</th>
+                <th className="p-3 font-semibold">Desde</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((c) => {
+                const m = db.memberships.find((x) => x.clientId === c.id && x.status === "ACTIVE");
+                const barber = c.registeredByBarberId ? db.barbers.find((b) => b.id === c.registeredByBarberId) : null;
+                return (
+                  <tr key={c.id} className="border-b border-ink/5 last:border-0">
+                    <td className="p-3 font-medium">{c.firstName || "(sin nombre)"} {c.lastName}</td>
+                    <td className="p-3"><a href={`tel:${c.phone}`} className="inline-flex items-center gap-1 text-brass-dark hover:underline"><Phone className="h-3 w-3" /> {c.phone}</a></td>
+                    <td className="p-3 font-display font-bold">{c.visitsCount}</td>
+                    <td className="p-3">{c.rewardsAvailable.filter((r) => !r.usedAt).length} sin usar</td>
+                    <td className="p-3">{m ? <Chip className="border-brass/40 text-brass-dark"><Crown className="h-3 w-3" /> {m.planName}</Chip> : <span className="text-ink/40">—</span>}</td>
+                    <td className="p-3 text-xs text-ink-soft">{barber?.name ?? (c.registeredByBarberId ? "—" : "solo")}</td>
+                    <td className="p-3 text-xs text-ink-soft">{fmtDateMedium(new Date(c.createdAt))}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="mt-3 text-xs text-ink-soft">
+        Conversiones por barbero: {(() => {
+          const byBarber: Record<string, number> = {};
+          for (const c of clients) { if (c.registeredByBarberId) byBarber[c.registeredByBarberId] = (byBarber[c.registeredByBarberId] ?? 0) + 1; }
+          const entries = Object.entries(byBarber).map(([id, n]) => `${db.barbers.find((b) => b.id === id)?.name ?? "?"}: ${n}`);
+          return entries.length ? entries.join(" · ") : "aún sin registros por QR de barbero";
+        })()}
+      </p>
+    </div>
+  );
+}
+
+// ============================================================ FIDELIZACIÓN (RECOMPENSAS)
+export function LoyaltyView() {
+  const tick = useTick();
+  const db = getDB();
+  const [editing, setEditing] = useState<Reward | null>(null);
+
+  function saveReward(r: Reward) {
+    mutateDB((d) => {
+      const i = d.rewards.findIndex((x) => x.id === r.id);
+      if (i >= 0) d.rewards[i] = r;
+      else d.rewards.push(r);
+    });
+    audit("REWARD", r.id, editing ? "UPDATE" : "CREATE", "Panel", null, r);
+    setEditing(null);
+  }
+
+  return (
+    <div>
+      <SectionTitle title="Fidelización y recompensas" sub="Las visitas completadas suman automáticamente. Configura qué gana el cliente y cuándo." />
+      <div className="mb-4 flex items-center justify-between">
+        <Chip className="border-brass/40 text-brass-dark"><Gift className="h-3.5 w-3.5" /> {db.rewards.length} recompensas</Chip>
+        <Button size="sm" className="bg-ink text-ivory hover:bg-ink/80" onClick={() => setEditing({
+          id: cuid("rwd"), name: "", description: "", requiredVisits: 5, serviceId: db.services[0]?.id ?? null, discountPct: 0, active: true,
+        })}>
+          <Plus className="mr-1 h-4 w-4" /> Nueva recompensa
+        </Button>
+      </div>
+
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {db.rewards.map((r) => (
+          <div key={r.id} className={cn("rounded-2xl border border-ink/10 bg-ivory p-4 shadow-sm", !r.active && "opacity-60")}>
+            <div className="flex items-start justify-between">
+              <div className="font-display text-base font-bold">{r.name}</div>
+              <Chip className={r.active ? "border-good/40 text-good" : "border-ink/20 text-ink-soft"}>{r.active ? "Activa" : "Pausada"}</Chip>
+            </div>
+            <p className="mt-1 text-xs text-ink-soft">{r.description}</p>
+            <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
+              <Chip><Star className="h-3 w-3" /> A las {r.requiredVisits} visitas</Chip>
+              {r.serviceId ? <Chip>{db.services.find((s) => s.id === r.serviceId)?.name ?? "?"}</Chip> : null}
+              {r.discountPct > 0 ? <Chip>−{r.discountPct}%</Chip> : null}
+            </div>
+            <div className="mt-3 flex gap-2">
+              <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => setEditing(r)}><Pencil className="mr-1 h-3.5 w-3.5" /> Editar</Button>
+              <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => { mutateDB((d) => { const x = d.rewards.find((y) => y.id === r.id); if (x) x.active = !x.active; }); }}>
+                {r.active ? <><EyeOff className="mr-1 h-3.5 w-3.5" /> Pausar</> : <><Eye className="mr-1 h-3.5 w-3.5" /> Activar</>}
+              </Button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* estadísticas de canjes */}
+      <div className="mt-6 rounded-2xl border border-brass/30 bg-brass/5 p-4">
+        <div className="font-display text-sm font-bold">Recompensas desbloqueadas</div>
+        <div className="mt-2 grid gap-2 text-sm md:grid-cols-3">
+          <div>Sin usar: <b>{db.clients.reduce((s, c) => s + c.rewardsAvailable.filter((r) => !r.usedAt).length, 0)}</b></div>
+          <div>Usadas: <b>{db.clients.reduce((s, c) => s + c.rewardsHistory.length, 0)}</b></div>
+          <div>Clientes con 1+ visita: <b>{db.clients.filter((c) => c.visitsCount > 0).length}</b></div>
+        </div>
+      </div>
+
+      {editing ? (
+        <RewardDialog reward={editing} onSave={saveReward} onClose={() => setEditing(null)} />
+      ) : null}
+    </div>
+  );
+}
+
+function RewardDialog({ reward, onSave, onClose }: { reward: Reward; onSave: (r: Reward) => void; onClose: () => void }) {
+  const [r, setR] = useState<Reward>(reward);
+  const db = getDB();
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader><DialogTitle>{r.name ? `Editar «${r.name}»` : "Nueva recompensa"}</DialogTitle></DialogHeader>
+        <div className="space-y-3">
+          <div className="grid gap-2">
+            <Label>Nombre *</Label>
+            <Input value={r.name} onChange={(e) => setR({ ...r, name: e.target.value })} placeholder="Corte gratis" />
+          </div>
+          <div className="grid gap-2">
+            <Label>Descripción</Label>
+            <Textarea value={r.description} onChange={(e) => setR({ ...r, description: e.target.value })} rows={2} placeholder="Qué gana exactamente el cliente" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-2">
+              <Label>Visitas para desbloquear</Label>
+              <Input type="number" min={1} max={100} value={r.requiredVisits} onChange={(e) => setR({ ...r, requiredVisits: Math.max(1, Number(e.target.value) || 1) })} />
+            </div>
+            <div className="grid gap-2">
+              <Label>Servicio otorgado</Label>
+              <Select value={r.serviceId ?? "none"} onValueChange={(v) => setR({ ...r, serviceId: v === "none" ? null : v })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Beneficio libre / descuento</SelectItem>
+                  {db.services.filter((s) => s.active).map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div className="grid gap-2">
+            <Label>Descuento aplicable (%)</Label>
+            <Input type="number" min={0} max={100} value={r.discountPct} onChange={(e) => setR({ ...r, discountPct: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })} />
+          </div>
+          <div className="flex items-center gap-2">
+            <Switch checked={r.active} onCheckedChange={(c) => setR({ ...r, active: c })} id="rwd-active" />
+            <Label htmlFor="rwd-active">Activa</Label>
+          </div>
+        </div>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+          <Button className="bg-ink text-ivory hover:bg-ink/80" disabled={!r.name.trim()} onClick={() => onSave(r)}>Guardar</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ============================================================ MEMBRESÍAS
+export function MembershipsView() {
+  const tick = useTick();
+  const db = getDB();
+  const plans = db.membershipPlans;
+  const memberships = [...db.memberships].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const active = memberships.filter((m) => m.status === "ACTIVE");
+  const monthlyRevenue = active.reduce((s, m) => s + m.monthlyPrice, 0);
+  const [editing, setEditing] = useState<MembershipPlan | null>(null);
+
+  function savePlan(p: MembershipPlan) {
+    mutateDB((d) => {
+      const i = d.membershipPlans.findIndex((x) => x.id === p.id);
+      if (i >= 0) d.membershipPlans[i] = p;
+      else d.membershipPlans.push(p);
+    });
+    audit("MEMBERSHIP_PLAN", p.id, editing ? "UPDATE" : "CREATE", "Panel", null, p);
+    setEditing(null);
+  }
+
+  return (
+    <div>
+      <SectionTitle title="Membresías y socios" sub="Planes prediseñados, socios activos y control financiero del programa." />
+
+      {/* métricas */}
+      <div className="mb-5 grid gap-3 sm:grid-cols-3">
+        <div className="rounded-2xl border border-ink/10 bg-ivory p-4">
+          <div className="text-xs text-ink-soft">Socios activos</div>
+          <div className="font-display text-2xl font-bold">{active.length}</div>
+        </div>
+        <div className="rounded-2xl border border-ink/10 bg-ivory p-4">
+          <div className="text-xs text-ink-soft">Ingreso mensual recurrente</div>
+          <div className="font-display text-2xl font-bold text-brass-dark">{cop(monthlyRevenue)}</div>
+        </div>
+        <div className="rounded-2xl border border-ink/10 bg-ivory p-4">
+          <div className="text-xs text-ink-soft">Membresías totales creadas</div>
+          <div className="font-display text-2xl font-bold">{memberships.length}</div>
+        </div>
+      </div>
+
+      {/* planes */}
+      <div className="mb-6">
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="font-display text-lg font-bold">Planes</h3>
+          <Button size="sm" className="bg-ink text-ivory hover:bg-ink/80" onClick={() => setEditing({
+            id: cuid("plan"), name: "", monthlyPrice: 50000, description: "", includes: [],
+            memberDiscountPct: 10, shopDiscountPct: 10, perks: [], terms: "Sin permanencia.", active: true, color: "#b08d57",
+          })}>
+            <Plus className="mr-1 h-4 w-4" /> Nuevo plan
+          </Button>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {plans.map((p) => (
+            <div key={p.id} className={cn("rounded-2xl border-2 bg-ivory p-4 shadow-sm", !p.active && "opacity-60")} style={{ borderColor: p.color }}>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Crown className="h-5 w-5" style={{ color: p.color }} />
+                  <span className="font-display text-base font-bold">{p.name}</span>
+                </div>
+                <div className="font-display text-lg font-bold" style={{ color: p.color }}>{cop(p.monthlyPrice)}</div>
+              </div>
+              <p className="mt-1 text-xs text-ink-soft">{p.description}</p>
+              <ul className="mt-2 space-y-0.5 text-xs text-ink-soft">
+                {p.includes.map((i, idx) => <li key={idx}>• {i.qty}× {db.services.find((s) => s.id === i.serviceId)?.name ?? "?"}</li>)}
+                {p.perks.slice(0, 2).map((perk, idx) => <li key={idx} className="opacity-70">• {perk}</li>)}
+              </ul>
+              <div className="mt-3 flex gap-2">
+                <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => setEditing(p)}><Pencil className="mr-1 h-3.5 w-3.5" /> Editar</Button>
+                <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => mutateDB((d) => { const x = d.membershipPlans.find((y) => y.id === p.id); if (x) x.active = !x.active; })}>
+                  {p.active ? "Pausar" : "Activar"}
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* socios */}
+      <div>
+        <h3 className="mb-3 font-display text-lg font-bold">Socios</h3>
+        {memberships.length === 0 ? (
+          <EmptyState title="Sin membresías" sub="Los clientes activan su plan desde la app; aparecerán aquí." />
+        ) : (
+          <div className="overflow-x-auto rounded-2xl border border-ink/10 bg-ivory">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-ink/10 text-left text-xs text-ink-soft">
+                  <th className="p-3 font-semibold">Cliente</th>
+                  <th className="p-3 font-semibold">Plan</th>
+                  <th className="p-3 font-semibold">Valor</th>
+                  <th className="p-3 font-semibold">Usos</th>
+                  <th className="p-3 font-semibold">Renueva</th>
+                  <th className="p-3 font-semibold">Estado</th>
+                  <th className="p-3 font-semibold">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {memberships.map((m) => {
+                  const c = db.clients.find((x) => x.id === m.clientId);
+                  const uses = m.includes.reduce((s, i) => s + i.used, 0);
+                  const total = m.includes.reduce((s, i) => s + i.qty, 0);
+                  return (
+                    <tr key={m.id} className="border-b border-ink/5 last:border-0">
+                      <td className="p-3 font-medium">{c ? `${c.firstName} ${c.lastName}`.trim() || c.phone : "?"}</td>
+                      <td className="p-3">{m.planName}</td>
+                      <td className="p-3">{cop(m.monthlyPrice)}</td>
+                      <td className="p-3 text-xs">{uses}/{total} usados</td>
+                      <td className="p-3 text-xs">{fmtDateMedium(new Date(m.renewsAt))}</td>
+                      <td className="p-3"><Chip className={m.status === "ACTIVE" ? "border-good/40 text-good" : m.status === "PAUSED" ? "border-ink/20 text-ink-soft" : "border-melo/40 text-melo-dark"}>{m.status === "ACTIVE" ? "Activa" : m.status === "PAUSED" ? "Pausada" : "Cancelada"}</Chip></td>
+                      <td className="p-3">
+                        <div className="flex gap-1.5">
+                          {m.status !== "ACTIVE" ? (
+                            <Button size="sm" variant="outline" className="h-7 border-good/40 text-good text-xs" onClick={() => {
+                              // eslint-disable-next-line @typescript-eslint/no-require-imports
+                              const { setMembershipStatus } = require("@/lib/engines/clients") as typeof import("@/lib/engines/clients");
+                              setMembershipStatus(m.id, "ACTIVE");
+                            }}>Reactivar</Button>
+                          ) : (
+                            <Button size="sm" variant="outline" className="h-7 border-ink/20 text-xs" onClick={() => {
+                              // eslint-disable-next-line @typescript-eslint/no-require-imports
+                              const { setMembershipStatus } = require("@/lib/engines/clients") as typeof import("@/lib/engines/clients");
+                              setMembershipStatus(m.id, "PAUSED");
+                            }}>Pausar</Button>
+                          )}
+                          <Button size="sm" variant="outline" className="h-7 border-melo/40 text-melo-dark text-xs" onClick={() => {
+                            // eslint-disable-next-line @typescript-eslint/no-require-imports
+                            const { setMembershipStatus } = require("@/lib/engines/clients") as typeof import("@/lib/engines/clients");
+                            setMembershipStatus(m.id, "CANCELLED");
+                          }}>Cancelar</Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="mt-3 text-xs text-ink-soft">
+          ⚠️ Financiero: la mensualidad cobrada no es utilidad — son servicios pendientes de ejecutar. El margen real se mide en Reportes al ejecutar los servicios.
+        </p>
+      </div>
+
+      {editing ? <PlanDialog plan={editing} onSave={savePlan} onClose={() => setEditing(null)} /> : null}
+    </div>
+  );
+}
+
+function PlanDialog({ plan, onSave, onClose }: { plan: MembershipPlan; onSave: (p: MembershipPlan) => void; onClose: () => void }) {
+  const [p, setP] = useState<MembershipPlan>(plan);
+  const db = getDB();
+  const [perkInput, setPerkInput] = useState("");
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-xl">
+        <DialogHeader><DialogTitle>{p.name ? `Editar plan «${p.name}»` : "Nuevo plan"}</DialogTitle></DialogHeader>
+        <div className="max-h-[70vh] space-y-3 overflow-y-auto pr-1 nice-scrollbar">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-2"><Label>Nombre *</Label><Input value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} placeholder="VIP / Royal / Black…" /></div>
+            <div className="grid gap-2"><Label>Precio mensual *</Label><Input type="number" min={0} value={p.monthlyPrice} onChange={(e) => setP({ ...p, monthlyPrice: Math.max(0, Number(e.target.value) || 0) })} /></div>
+          </div>
+          <div className="grid gap-2"><Label>Descripción</Label><Input value={p.description} onChange={(e) => setP({ ...p, description: e.target.value })} /></div>
+          <div className="grid gap-2">
+            <Label>Servicios incluidos al mes</Label>
+            {db.services.filter((s) => s.active).map((s) => {
+              const qty = p.includes.find((i) => i.serviceId === s.id)?.qty ?? 0;
+              return (
+                <div key={s.id} className="flex items-center justify-between rounded-xl border border-ink/10 px-3 py-2">
+                  <span className="text-sm">{s.name}</span>
+                  <Input type="number" min={0} max={30} className="h-8 w-20" value={qty}
+                    onChange={(e) => {
+                      const v = Math.max(0, Math.min(30, Number(e.target.value) || 0));
+                      setP({ ...p, includes: v === 0 ? p.includes.filter((i) => i.serviceId !== s.id) : [...p.includes.filter((i) => i.serviceId !== s.id), { serviceId: s.id, qty: v }] });
+                    }} />
+                </div>
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-2"><Label>Descuento en servicios (%)</Label><Input type="number" min={0} max={100} value={p.memberDiscountPct} onChange={(e) => setP({ ...p, memberDiscountPct: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })} /></div>
+            <div className="grid gap-2"><Label>Descuento en vitrina (%)</Label><Input type="number" min={0} max={100} value={p.shopDiscountPct} onChange={(e) => setP({ ...p, shopDiscountPct: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })} /></div>
+          </div>
+          <div className="grid gap-2">
+            <Label>Beneficios (perks)</Label>
+            {p.perks.map((perk, i) => (
+              <div key={i} className="flex gap-2">
+                <Input value={perk} onChange={(e) => setP({ ...p, perks: p.perks.map((x, j) => j === i ? e.target.value : x) })} />
+                <Button variant="ghost" size="icon" className="text-melo-dark" onClick={() => setP({ ...p, perks: p.perks.filter((_, j) => j !== i) })}><X className="h-4 w-4" /></Button>
+              </div>
+            ))}
+            <div className="flex gap-2">
+              <Input value={perkInput} onChange={(e) => setPerkInput(e.target.value)} placeholder="Ej: mini producto de regalo" />
+              <Button variant="outline" onClick={() => { if (perkInput.trim()) { setP({ ...p, perks: [...p.perks, perkInput.trim()] }); setPerkInput(""); } }}><Plus className="h-4 w-4" /></Button>
+            </div>
+          </div>
+          <div className="grid gap-2"><Label>Condiciones</Label><Textarea value={p.terms} onChange={(e) => setP({ ...p, terms: e.target.value })} rows={2} /></div>
+          <div className="flex items-center gap-2"><Switch checked={p.active} onCheckedChange={(c) => setP({ ...p, active: c })} id="plan-active" /><Label htmlFor="plan-active">Activo</Label></div>
+        </div>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+          <Button className="bg-ink text-ivory hover:bg-ink/80" disabled={!p.name.trim()} onClick={() => onSave(p)}>Guardar plan</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ============================================================ VITRINA DE PRODUCTOS
+export function ProductsView() {
+  const tick = useTick();
+  const db = getDB();
+  const products = db.products;
+  const [editing, setEditing] = useState<Product | null>(null);
+  const inventoryValue = products.reduce((s, p) => s + p.cost * p.stock, 0);
+  const potentialMargin = products.reduce((s, p) => s + (p.price - p.cost) * p.stock, 0);
+
+  function saveProduct(p: Product) {
+    mutateDB((d) => {
+      const i = d.products.findIndex((x) => x.id === p.id);
+      if (i >= 0) d.products[i] = p;
+      else d.products.push(p);
+    });
+    audit("PRODUCT", p.id, "UPDATE", "Panel", null, p);
+    setEditing(null);
+  }
+
+  return (
+    <div>
+      <SectionTitle title="Vitrina de productos" sub="Catálogo con inventario, costos y margen. Los socios ven los descuentos aplicables." />
+      <div className="mb-4 grid gap-3 sm:grid-cols-3">
+        <div className="rounded-2xl border border-ink/10 bg-ivory p-4"><div className="text-xs text-ink-soft">Productos activos</div><div className="font-display text-2xl font-bold">{products.filter((p) => p.active).length}</div></div>
+        <div className="rounded-2xl border border-ink/10 bg-ivory p-4"><div className="text-xs text-ink-soft">Valor inventario (costo)</div><div className="font-display text-2xl font-bold">{cop(inventoryValue)}</div></div>
+        <div className="rounded-2xl border border-ink/10 bg-ivory p-4"><div className="text-xs text-ink-soft">Margen potencial</div><div className="font-display text-2xl font-bold text-brass-dark">{cop(potentialMargin)}</div></div>
+      </div>
+      <div className="mb-3 flex justify-end">
+        <Button size="sm" className="bg-ink text-ivory hover:bg-ink/80" onClick={() => setEditing({
+          id: cuid("prd"), name: "", brand: "", description: "", photo: null, price: 25000, cost: 15000, stock: 5, memberOnly: false, active: true,
+        })}><Plus className="mr-1 h-4 w-4" /> Nuevo producto</Button>
+      </div>
+
+      {products.length === 0 ? (
+        <EmptyState title="Vitrina vacía" sub="Agrega productos para que los clientes los vean en su app." />
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {products.map((p) => (
+            <div key={p.id} className={cn("rounded-2xl border border-ink/10 bg-ivory p-4 shadow-sm", !p.active && "opacity-60")}>
+              <div className="flex gap-3">
+                {p.photo ? <img src={p.photo} alt={p.name} className="h-20 w-20 rounded-xl object-cover" />
+                  : <div className="flex h-20 w-20 items-center justify-center rounded-xl bg-cream"><Package className="h-7 w-7 text-ink/20" /></div>}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-display text-sm font-bold">{p.name}</span>
+                    {p.memberOnly ? <Chip className="border-brass/40 text-brass-dark text-[10px]">Socios</Chip> : null}
+                  </div>
+                  <div className="text-xs text-ink-soft">{p.brand}</div>
+                  <div className="mt-1 flex items-baseline gap-2">
+                    <span className="font-display text-base font-bold text-brass-dark">{cop(p.price)}</span>
+                    <span className="text-[10px] text-ink-soft">costo {cop(p.cost)} · margen {cop(p.price - p.cost)}</span>
+                  </div>
+                </div>
+              </div>
+              <div className="mt-2 flex items-center justify-between">
+                <Chip className={p.stock > 3 ? "border-good/40 text-good" : "border-melo/40 text-melo-dark"}><TrendingUp className="h-3 w-3" /> stock {p.stock}</Chip>
+                <div className="flex gap-1.5">
+                  <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => setEditing(p)}><Pencil className="h-3.5 w-3.5" /></Button>
+                  <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => mutateDB((d) => { const x = d.products.find((y) => y.id === p.id); if (x) x.active = !x.active; })}>
+                    {p.active ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {editing ? <ProductDialog product={editing} onSave={saveProduct} onClose={() => setEditing(null)} /> : null}
+    </div>
+  );
+}
+
+function ProductDialog({ product, onSave, onClose }: { product: Product; onSave: (p: Product) => void; onClose: () => void }) {
+  const [p, setP] = useState<Product>(product);
+  const [photo, setPhoto] = useState<string | null>(product.photo);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader><DialogTitle>{p.name ? `Editar «${p.name}»` : "Nuevo producto"}</DialogTitle></DialogHeader>
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-2"><Label>Nombre *</Label><Input value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} /></div>
+            <div className="grid gap-2"><Label>Marca</Label><Input value={p.brand} onChange={(e) => setP({ ...p, brand: e.target.value })} /></div>
+          </div>
+          <div className="grid gap-2"><Label>Descripción</Label><Input value={p.description} onChange={(e) => setP({ ...p, description: e.target.value })} /></div>
+          <div className="grid grid-cols-3 gap-3">
+            <div className="grid gap-2"><Label>Precio</Label><Input type="number" min={0} value={p.price} onChange={(e) => setP({ ...p, price: Math.max(0, Number(e.target.value) || 0) })} /></div>
+            <div className="grid gap-2"><Label>Costo</Label><Input type="number" min={0} value={p.cost} onChange={(e) => setP({ ...p, cost: Math.max(0, Number(e.target.value) || 0) })} /></div>
+            <div className="grid gap-2"><Label>Stock</Label><Input type="number" min={0} value={p.stock} onChange={(e) => setP({ ...p, stock: Math.max(0, Math.round(Number(e.target.value) || 0)) })} /></div>
+          </div>
+          <div className="grid gap-2">
+            <Label>Foto</Label>
+            <div className="flex items-center gap-3">
+              {photo ? <img src={photo} alt="" className="h-16 w-16 rounded-xl object-cover" /> : null}
+              <label className="cursor-pointer rounded-xl border border-dashed border-ink/20 px-3 py-2 text-xs text-ink-soft hover:bg-cream">
+                <ImageIcon className="mr-1 inline h-3.5 w-3.5" /> Subir foto
+                <input type="file" accept="image/*" className="hidden" onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  const r = new FileReader();
+                  r.onload = () => { const v = String(r.result); setPhoto(v); setP({ ...p, photo: v }); };
+                  r.readAsDataURL(f);
+                }} />
+              </label>
+            </div>
+          </div>
+          <div className="flex items-center gap-2"><Switch checked={p.memberOnly} onCheckedChange={(c) => setP({ ...p, memberOnly: c })} id="prd-member" /><Label htmlFor="prd-member">Exclusivo para socios</Label></div>
+          <div className="flex items-center gap-2"><Switch checked={p.active} onCheckedChange={(c) => setP({ ...p, active: c })} id="prd-active" /><Label htmlFor="prd-active">Activo</Label></div>
+        </div>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+          <Button className="bg-ink text-ivory hover:bg-ink/80" disabled={!p.name.trim()} onClick={() => onSave(p)}>Guardar</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ============================================================ PROMOCIONES (carrusel de la app)
+export function PromosView() {
+  const tick = useTick();
+  const db = getDB();
+  const promos = [...db.promos].sort((a, b) => a.order - b.order);
+  const [editing, setEditing] = useState<Promo | null>(null);
+
+  function savePromo(p: Promo) {
+    mutateDB((d) => {
+      const i = d.promos.findIndex((x) => x.id === p.id);
+      if (i >= 0) d.promos[i] = p;
+      else d.promos.push(p);
+    });
+    audit("PROMO", p.id, "UPDATE", "Panel", null, p);
+    setEditing(null);
+  }
+
+  return (
+    <div>
+      <SectionTitle title="Promociones de la app" sub="Hasta 3 promociones activas se muestran en el carrusel de inicio de la app del cliente. Ordena su aparición." />
+      <div className="mb-3 flex justify-end">
+        <Button size="sm" className="bg-ink text-ivory hover:bg-ink/80" onClick={() => setEditing({
+          id: cuid("prm"), title: "", subtitle: "", mediaMode: "IMAGE", mediaSrc: null, link: null,
+          startsAt: null, endsAt: null, order: promos.length + 1, active: true,
+        })}><Plus className="mr-1 h-4 w-4" /> Nueva promoción</Button>
+      </div>
+      {promos.length === 0 ? (
+        <EmptyState title="Sin promociones" sub="Crea contenido para el carrusel de la app: fotos, videos y fechas de publicación." />
+      ) : (
+        <div className="space-y-3">
+          {promos.map((p, i) => (
+            <div key={p.id} className={cn("flex flex-wrap items-center gap-4 rounded-2xl border border-ink/10 bg-ivory p-4 shadow-sm", !p.active && "opacity-60")}>
+              <div className="flex flex-col gap-1">
+                <span className="text-[10px] uppercase text-ink-soft">Orden</span>
+                <div className="flex items-center gap-1">
+                  {i > 0 ? <Button size="icon" variant="outline" className="h-7 w-7 border-ink/20" onClick={() => mutateDB((d) => { const x = d.promos.find((y) => y.id === p.id); if (x) x.order--; const prev = [...d.promos].sort((a, b) => a.order - b.order)[i - 1]; if (prev) prev.order++; })}><X className="hidden" /><span className="text-xs">↑</span></Button> : null}
+                  <Chip>{p.order}</Chip>
+                  {i < promos.length - 1 ? <Button size="icon" variant="outline" className="h-7 w-7 border-ink/20" onClick={() => mutateDB((d) => { const x = d.promos.find((y) => y.id === p.id); if (x) x.order++; const next = [...d.promos].sort((a, b) => a.order - b.order)[i + 1]; if (next) next.order--; })}><span className="text-xs">↓</span></Button> : null}
+                </div>
+              </div>
+              {p.mediaSrc ? (
+                p.mediaMode === "VIDEO" ? <video src={p.mediaSrc} className="h-16 w-28 rounded-lg object-cover" muted /> : <img src={p.mediaSrc} alt="" className="h-16 w-28 rounded-lg object-cover" />
+              ) : <div className="flex h-16 w-28 items-center justify-center rounded-lg bg-cream"><ImageIcon className="h-5 w-5 text-ink/20" /></div>}
+              <div className="min-w-0 flex-1">
+                <div className="font-display text-base font-bold">{p.title || "(sin título)"}</div>
+                <div className="truncate text-xs text-ink-soft">{p.subtitle}</div>
+                <div className="mt-1 flex flex-wrap gap-1.5 text-[10px]">
+                  <Chip className={p.active ? "border-good/40 text-good" : "border-ink/20 text-ink-soft"}>{p.active ? "Activa" : "Pausada"}</Chip>
+                  {p.startsAt ? <Chip>desde {p.startsAt}</Chip> : null}
+                  {p.endsAt ? <Chip>hasta {p.endsAt}</Chip> : null}
+                </div>
+              </div>
+              <div className="flex gap-1.5">
+                <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => setEditing(p)}><Pencil className="mr-1 h-3.5 w-3.5" /> Editar</Button>
+                <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => mutateDB((d) => { const x = d.promos.find((y) => y.id === p.id); if (x) x.active = !x.active; })}>{p.active ? "Pausar" : "Activar"}</Button>
+                <Button size="sm" variant="outline" className="h-8 border-melo/40 text-melo-dark" onClick={() => { if (confirm(`¿Eliminar la promoción «${p.title}»?`)) mutateDB((d) => { d.promos = d.promos.filter((y) => y.id !== p.id); }); }}><Trash2 className="h-3.5 w-3.5" /></Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="mt-4 rounded-xl bg-brass/10 px-4 py-3 text-xs text-brass-dark">
+        En la app se muestran máximo 3 promociones activas (por orden). Las fechas de publicación controlan cuándo aparecen.
+      </div>
+      {editing ? <PromoDialog promo={editing} onSave={savePromo} onClose={() => setEditing(null)} /> : null}
+    </div>
+  );
+}
+
+function PromoDialog({ promo, onSave, onClose }: { promo: Promo; onSave: (p: Promo) => void; onClose: () => void }) {
+  const [p, setP] = useState<Promo>(promo);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader><DialogTitle>{p.title ? `Editar «${p.title}»` : "Nueva promoción"}</DialogTitle></DialogHeader>
+        <div className="space-y-3">
+          <div className="grid gap-2"><Label>Título *</Label><Input value={p.title} onChange={(e) => setP({ ...p, title: e.target.value })} placeholder="Corte + barba por $60.000" /></div>
+          <div className="grid gap-2"><Label>Subtítulo</Label><Input value={p.subtitle} onChange={(e) => setP({ ...p, subtitle: e.target.value })} placeholder="Solo este mes" /></div>
+          <div className="grid gap-2">
+            <Label>Contenido</Label>
+            <div className="flex items-center gap-3">
+              {p.mediaSrc ? (p.mediaMode === "VIDEO" ? <video src={p.mediaSrc} className="h-16 w-28 rounded-lg object-cover" muted /> : <img src={p.mediaSrc} alt="" className="h-16 w-28 rounded-lg object-cover" />) : null}
+              <label className="cursor-pointer rounded-xl border border-dashed border-ink/20 px-3 py-2 text-xs text-ink-soft hover:bg-cream">
+                <ImageIcon className="mr-1 inline h-3.5 w-3.5" /> Imagen
+                <input type="file" accept="image/*" className="hidden" onChange={(e) => {
+                  const f = e.target.files?.[0]; if (!f) return;
+                  const r = new FileReader(); r.onload = () => setP({ ...p, mediaSrc: String(r.result), mediaMode: "IMAGE" }); r.readAsDataURL(f);
+                }} />
+              </label>
+              <label className="cursor-pointer rounded-xl border border-dashed border-ink/20 px-3 py-2 text-xs text-ink-soft hover:bg-cream">
+                <Video className="mr-1 inline h-3.5 w-3.5" /> Video
+                <input type="file" accept="video/*" className="hidden" onChange={(e) => {
+                  const f = e.target.files?.[0]; if (!f) return;
+                  const r = new FileReader(); r.onload = () => setP({ ...p, mediaSrc: String(r.result), mediaMode: "VIDEO" }); r.readAsDataURL(f);
+                }} />
+              </label>
+            </div>
+          </div>
+          <div className="grid gap-2"><Label>Link (opcional)</Label><Input value={p.link ?? ""} onChange={(e) => setP({ ...p, link: e.target.value || null })} placeholder="reservar, membresías…" /></div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-2"><Label>Publicar desde</Label><Input type="date" value={p.startsAt ?? ""} onChange={(e) => setP({ ...p, startsAt: e.target.value || null })} /></div>
+            <div className="grid gap-2"><Label>Hasta</Label><Input type="date" value={p.endsAt ?? ""} onChange={(e) => setP({ ...p, endsAt: e.target.value || null })} /></div>
+          </div>
+          <div className="flex items-center gap-2"><Switch checked={p.active} onCheckedChange={(c) => setP({ ...p, active: c })} id="prm-active" /><Label htmlFor="prm-active">Activa</Label></div>
+        </div>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+          <Button className="bg-ink text-ivory hover:bg-ink/80" disabled={!p.title.trim()} onClick={() => onSave(p)}>Guardar</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ============================================================ MARKETING (CAMPAÑAS)
+export function MarketingView() {
+  const tick = useTick();
+  const db = getDB();
+  const campaigns = [...db.campaigns].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  /** Segmento → clientes objetivo (misma lógica que evalúa la app). */
+  function segmentClients(seg: Campaign["segment"], param: number): Client[] {
+    const clients = db.clients;
+    const now = Date.now();
+    switch (seg) {
+      case "ALL": return clients;
+      case "NEW": return clients.filter((c) => now - new Date(c.createdAt).getTime() < 30 * 86400000);
+      case "RECURRENT": return clients.filter((c) => c.visitsCount >= 2);
+      case "INACTIVE": return clients.filter((c) => c.lastVisitAt ? now - new Date(c.lastVisitAt).getTime() > 45 * 86400000 : c.visitsCount === 0 && now - new Date(c.createdAt).getTime() > 30 * 86400000);
+      case "VISITS_N": return clients.filter((c) => c.visitsCount >= param);
+      case "NO_MEMBERSHIP": return clients.filter((c) => !db.memberships.some((m) => m.clientId === c.id && m.status === "ACTIVE"));
+      case "MEMBERS_ACTIVE": return clients.filter((c) => db.memberships.some((m) => m.clientId === c.id && m.status === "ACTIVE"));
+      case "MEMBERS_EXPIRING": return clients.filter((c) => {
+        const m = db.memberships.find((x) => x.clientId === c.id && x.status === "ACTIVE");
+        return m ? new Date(m.renewsAt).getTime() - now < 7 * 86400000 : false;
+      });
+      case "REWARD_UNLOCKED": return clients.filter((c) => c.rewardsAvailable.some((r) => !r.usedAt));
+    }
+  }
+
+  function send(c: Campaign) {
+    const targets = segmentClients(c.segment, c.segmentParam);
+    mutateDB((d) => {
+      for (const t of targets) {
+        d.notifications.push({
+          id: cuid("ntf"), type: "campaign", title: c.title, message: c.body,
+          userId: `CLIENT:${t.id}`, read: false, createdAt: new Date().toISOString(),
+        });
+      }
+      const x = d.campaigns.find((y) => y.id === c.id);
+      if (x) { x.sentAt = new Date().toISOString(); x.sentCount = targets.length; }
+    });
+    audit("CAMPAIGN", c.id, "SEND", "Panel", null, { targets: targets.length });
+  }
+
+  return (
+    <div>
+      <SectionTitle title="Marketing y campañas" sub="Mensajes segmentados a los clientes: llegan como notificación interna en su app (push donde el navegador lo permita)." />
+      <NewCampaignCard onCreated={() => undefined} segmentClients={(s, p) => segmentClients(s, p).length} />
+
+      {campaigns.length === 0 ? (
+        <EmptyState title="Sin campañas" sub="Crea tu primera campaña segmentada arriba." />
+      ) : (
+        <div className="mt-5 space-y-3">
+          {campaigns.map((c) => (
+            <div key={c.id} className="rounded-2xl border border-ink/10 bg-ivory p-4 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Megaphone className="h-4 w-4 text-brass-dark" />
+                  <span className="font-display text-base font-bold">{c.name}</span>
+                  <Chip className="border-brass/40 text-brass-dark text-[10px]">{segmentLabel(c.segment, c.segmentParam)}</Chip>
+                </div>
+                <div className="flex items-center gap-2">
+                  {c.sentAt ? (
+                    <Chip className="border-good/40 text-good text-[10px]"><Send className="h-3 w-3" /> {c.sentCount} enviadas · {fmtDateMedium(new Date(c.sentAt))}</Chip>
+                  ) : (
+                    <Button size="sm" className="h-8 bg-ink text-ivory hover:bg-ink/80" onClick={() => send(c)}>
+                      <Send className="mr-1 h-3.5 w-3.5" /> Enviar ahora
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <div className="mt-2 rounded-xl bg-cream px-3 py-2">
+                <div className="text-sm font-semibold">{c.title}</div>
+                <div className="text-xs text-ink-soft">{c.body}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function segmentLabel(seg: Campaign["segment"], param: number): string {
+  const map: Record<Campaign["segment"], string> = {
+    ALL: "Todos los clientes", NEW: "Clientes nuevos (30 días)", RECURRENT: "Recurrentes (2+ visitas)",
+    INACTIVE: "Inactivos (45 días)", VISITS_N: `${param}+ visitas`, NO_MEMBERSHIP: "Sin membresía",
+    MEMBERS_ACTIVE: "Socios activos", MEMBERS_EXPIRING: "Por vencer (7 días)", REWARD_UNLOCKED: "Con recompensa pendiente",
+  };
+  return map[seg];
+}
+
+function NewCampaignCard({ onCreated, segmentClients }: { onCreated: () => void; segmentClients: (s: Campaign["segment"], p: number) => number }) {
+  const [seg, setSeg] = useState<Campaign["segment"]>("ALL");
+  const [param, setParam] = useState(5);
+  const [name, setName] = useState("");
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [ok, setOk] = useState(false);
+
+  function create() {
+    if (!name.trim() || !title.trim()) return;
+    mutateDB((d) => {
+      d.campaigns.push({
+        id: cuid("cmp"), name: name.trim(), segment: seg, segmentParam: param,
+        title: title.trim(), body: body.trim(), createdAt: new Date().toISOString(), sentAt: null, sentCount: 0,
+      });
+    });
+    setOk(true);
+    setTimeout(() => { setOk(false); setName(""); setTitle(""); setBody(""); onCreated(); }, 1200);
+  }
+
+  return (
+    <div className="rounded-2xl border border-ink/10 bg-ivory p-4 shadow-sm">
+      <div className="font-display text-base font-bold">Nueva campaña</div>
+      <div className="mt-3 grid gap-3 md:grid-cols-2">
+        <div className="grid gap-2">
+          <Label>Nombre interno *</Label>
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Reactivación noviembre" />
+        </div>
+        <div className="grid gap-2">
+          <Label>Segmento</Label>
+          <Select value={seg} onValueChange={(v) => setSeg(v as Campaign["segment"])}>
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="ALL">Todos</SelectItem>
+              <SelectItem value="NEW">Nuevos (30 días)</SelectItem>
+              <SelectItem value="RECURRENT">Recurrentes</SelectItem>
+              <SelectItem value="INACTIVE">Inactivos</SelectItem>
+              <SelectItem value="VISITS_N">N+ visitas</SelectItem>
+              <SelectItem value="NO_MEMBERSHIP">Sin membresía</SelectItem>
+              <SelectItem value="MEMBERS_ACTIVE">Socios activos</SelectItem>
+              <SelectItem value="MEMBERS_EXPIRING">Por vencer</SelectItem>
+              <SelectItem value="REWARD_UNLOCKED">Recompensa pendiente</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        {seg === "VISITS_N" ? (
+          <div className="grid gap-2"><Label>Visitas mínimas</Label><Input type="number" min={1} value={param} onChange={(e) => setParam(Math.max(1, Number(e.target.value) || 1))} /></div>
+        ) : null}
+        <div className="grid gap-2"><Label>Título de la notificación *</Label><Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="¡Te extrañamos!" /></div>
+        <div className="grid gap-2 md:col-span-2"><Label>Mensaje</Label><Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={2} placeholder="Vuelve este mes y estrena corte con 15% de descuento…" /></div>
+      </div>
+      <div className="mt-3 flex items-center justify-between">
+        <span className="text-xs text-ink-soft">Llegará a <b>{segmentClients(seg, param)}</b> cliente(s)</span>
+        <Button className="bg-ink text-ivory hover:bg-ink/80" disabled={!name.trim() || !title.trim()} onClick={create}>
+          {ok ? "Creada ✓" : "Crear campaña"}
+        </Button>
+      </div>
+    </div>
+  );
+}

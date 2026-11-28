@@ -7,6 +7,7 @@ import { getSession, logout, ensureReviewCodes, type SessionUser } from "@/lib/s
 import { setupNotificationPersistence, ensureServiceWorker } from "@/lib/notify-client";
 import { startSync } from "@/lib/sync";
 import { PublicView } from "@/components/melo/PublicView";
+import { ClientApp } from "@/components/melo/ClientApp";
 import { LoginView } from "@/components/melo/LoginView";
 import { AppShell, type ViewId } from "@/components/melo/AppShell";
 import { AgendaView } from "@/components/melo/AgendaView";
@@ -20,12 +21,13 @@ import { ReportsView } from "@/components/melo/ReportsView";
 import { NotificationsView, SocialModerationView, MyProfileView } from "@/components/melo/NotifSettings";
 import { SettingsView } from "@/components/melo/SettingsView";
 import { ShareView } from "@/components/melo/ShareView";
+import { CrmView, LoyaltyView, MembershipsView, ProductsView, PromosView, MarketingView } from "@/components/melo/CommerceViews";
 import { LoadingBlock } from "@/components/melo/ui";
 
 export default function Page() {
   const [checking, setChecking] = useState(true);
   const [user, setUser] = useState<SessionUser | null>(null);
-  const [mode, setMode] = useState<"public" | "login">("public");
+  const [mode, setMode] = useState<"public" | "login" | "clientapp">("public");
   const [view, setView] = useState<string>("dashboard");
 
   useEffect(() => {
@@ -37,6 +39,15 @@ export default function Page() {
 
     // códigos públicos de reseñas: migración en vivo (barberos viejos no lo tienen)
     ensureReviewCodes();
+
+    // 2.0: ?app=1 abre directo la aplicación del cliente (QR de la plataforma);
+    // ?b=BARRERO registra el origen (conversión) en memoria antes de limpiar la URL
+    if (new URLSearchParams(window.location.search).get("app") === "1") {
+      const refBarber = new URLSearchParams(window.location.search).get("b");
+      if (refBarber) (window as unknown as { __meloRefBarber?: string }).__meloRefBarber = refBarber;
+      setMode("clientapp");
+      window.history.replaceState({}, "", window.location.pathname);
+    }
 
     // sincronización multi-dispositivo: computador, celular y visitantes ven
     // siempre el mismo estado (bajar cambios cada 4s + subir al guardar)
@@ -73,7 +84,16 @@ export default function Page() {
     if (mode === "login") {
       return <LoginView onBack={() => setMode("public")} onLogged={(u) => { setUser(u); setView("dashboard"); }} />;
     }
-    return <PublicView onLogin={() => setMode("login")} />;
+    if (mode === "clientapp") {
+      // 2.0: aplicación personal del cliente (PWA) — entra por QR o botón del portal
+      return <ClientApp onExit={() => setMode("public")} />;
+    }
+    return <PublicView onLogin={() => setMode("login")} onOpenClientApp={() => setMode("clientapp")} />;
+  }
+
+  // 2.0: la sesión del CLIENTE es la app del cliente, nunca el panel interno
+  if (user.role === "CLIENT") {
+    return <ClientApp onExit={() => { setMode("public"); }} />;
   }
 
   return (
@@ -107,6 +127,19 @@ export default function Page() {
             return <SocialModerationView />;
           case "share":
             return <ShareView />;
+          // 2.0: módulos comerciales del dueño
+          case "crm":
+            return <CrmView />;
+          case "loyalty":
+            return <LoyaltyView />;
+          case "memberships":
+            return <MembershipsView />;
+          case "products":
+            return <ProductsView />;
+          case "promos":
+            return <PromosView />;
+          case "marketing":
+            return <MarketingView />;
           case "reports":
             return <ReportsView />;
           case "audit":

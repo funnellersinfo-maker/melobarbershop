@@ -9,6 +9,7 @@ import {
   minutesInBogota, overlaps, todayKey,
 } from "@/lib/time";
 import { getAdminData } from "@/lib/store";
+import { registerCompletedVisit } from "@/lib/engines/clients";
 
 /** Intervalo entre cortes por defecto (minutos entre horas de inicio posibles). */
 export const SLOT_STEP = 15;
@@ -100,6 +101,7 @@ export type CreateInput = {
   startMin: number;
   clientName: string;
   clientPhone?: string | null;
+  clientId?: string | null; // 2.0: cliente registrado que reserva
   origin: "PUBLIC" | "MANUAL";
   createdByName: string;
   notes?: string | null;
@@ -189,6 +191,7 @@ export function createAppointment(input: CreateInput): Appointment {
     status: "RESERVED",
     clientName: input.clientName.trim(),
     clientPhone: input.clientPhone?.trim() || null,
+    clientId: input.clientId ?? null, // 2.0: cliente registrado que reserva
     startTime: startTime.toISOString(),
     endTime: endTime.toISOString(),
     priceSnapshot: service.price,
@@ -328,6 +331,21 @@ export function completeAppointment(apptId: string, discount: number, actorName:
   if (admin.notif.notifyOnComplete) {
     pushNotification("OWNER", "appointment.completed", "✂️ Servicio completado", `${appt.code} · ${service?.name} · ${appt.clientName} · comisión ${configured ? "generada" : "sin configurar"}`);
     pushNotification(appt.barberId, "appointment.completed", "✂️ Servicio completado", `${appt.code} · ${service?.name} · ${appt.clientName}`);
+  }
+
+  // 2.0 — fidelización: la visita completada suma al cliente registrado y
+  // desbloquea recompensas (dedupe interno por cita; nunca cuenta dos veces)
+  const unlocked = registerCompletedVisit(apptId);
+  for (const r of unlocked) {
+    const client = getDB().clients.find((c) => c.id === updated.clientId);
+    if (client) {
+      pushNotification(
+        "CLIENT:" + client.id,
+        "reward.unlocked",
+        `🎁 Recompensa desbloqueada: ${r.name}`,
+        `¡Felicidades! Ya puedes usar tu recompensa «${r.name}» en tu próxima visita.`,
+      );
+    }
   }
   return { appointment: updated };
 }

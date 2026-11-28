@@ -84,3 +84,8 @@ export function bookingLink(): string {
 export function reviewLink(reviewCode: string): string {
   return `${siteBaseUrl()}/?r=${encodeURIComponent(reviewCode)}`;
 }
+
+/** 2.0: link de la plataforma → la app del cliente (QR de registro con barbero de origen). */
+export function platformAppLink(barberId?: string): string {
+  return barberId ? `${siteBaseUrl()}/?app=1&b=${encodeURIComponent(barberId)}` : `${siteBaseUrl()}/?app=1`;
+}

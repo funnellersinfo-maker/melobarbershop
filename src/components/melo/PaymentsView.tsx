@@ -316,7 +316,7 @@ export function MyPaymentsView({ user }: { user: SessionUser }) {
   const rows = useMemo(() => {
     const myAppts = new Map(db.appointments.filter((a) => a.barberId === user.id).map((a) => [a.id, a]));
     return db.payments
-      .filter((p) => myAppts.has(p.appointmentId))
+      .filter((p) => p.appointmentId && myAppts.has(p.appointmentId)) // 2.0: cobros sin cita (membresías) no son de un barbero
       .filter((p) => (!from || new Date(p.receivedAt) >= new Date(`${from}T00:00:00-05:00`)) && (!to || new Date(p.receivedAt) < new Date(new Date(`${to}T00:00:00-05:00`).getTime() + 24 * 3600 * 1000)))
       .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
   }, [tick, from, to]);

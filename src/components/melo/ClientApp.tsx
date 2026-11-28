@@ -1,0 +1,1022 @@
+"use client";
+// ============================================================ APLICACIÓN DEL CLIENTE 2.0
+// PWA instalable del cliente de MELO BARBERSHOP: cuenta personal con OTP por
+// WhatsApp, tema claro/oscuro, navegación superior tipo carrusel (sin menú
+// hamburguesa), promociones del dueño, calendario de reservas en vivo,
+// historial, beneficios/fidelización y catálogo (servicios, membresías,
+// vitrina). Misma fuente de verdad que el panel y el portal público.
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  getDB, getAdminData, mutateDB, type SessionUser, type Barber, type Service, type Client,
+} from "@/lib/store";
+import { useMeloDB, Logo } from "@/components/melo/ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import { cop } from "@/lib/money";
+import { dateKeyInBogota, partsInBogota, DIAS_CORTOS, MESES_CORTOS } from "@/lib/time";
+import {
+  requestOtp, verifyOtp, completeProfile, currentClient, markRegisteredBy,
+  clientHistory, loyaltyProgress, redeemReward, activeMembership,
+  subscribeMembership, customPackagePrice, otpWhatsappLink,
+} from "@/lib/engines/clients";
+import {
+  Sparkles, CalendarDays, History as HistoryIcon, Gift, ShoppingBag, Star, X,
+  CheckCircle2, ChevronLeft, ChevronRight, Sun, Moon, LogOut, Bell, Phone,
+  Crown, Scissors, Plus, Minus, ArrowRight, Wallet,
+} from "lucide-react";
+
+// ============================================================ tema
+function useClientTheme() {
+  const client = currentClient();
+  const [dark, setDark] = useState(false);
+  useEffect(() => {
+    const pref = client?.theme ?? "system";
+    const sys = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+    setDark(pref === "dark" || (pref === "system" && sys));
+  }, [client?.theme]);
+  return { dark, toggle: () => setDark((d) => !d) };
+}
+
+// ============================================================ AUTENTICACIÓN (OTP)
+function AuthScreen({ onAuthed }: { onAuthed: () => void }) {
+  const [phone, setPhone] = useState("");
+  const [stage, setStage] = useState<"PHONE" | "CODE">("PHONE");
+  const [code, setCode] = useState("");
+  const [otpCode, setOtpCode] = useState<string | null>(null); // el código que se envía al negocio
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const admin = getAdminData();
+
+  async function sendOtp() {
+    setErr("");
+    setBusy(true);
+    const r = await requestOtp(phone);
+    setBusy(false);
+    if (!r.ok) { setErr("Escribe un celular válido, por ejemplo 300 123 4567."); return; }
+    setOtpCode(r.code);
+    setStage("CODE");
+  }
+
+  async function checkOtp() {
+    setErr("");
+    setBusy(true);
+    const r = await verifyOtp(phone, code);
+    setBusy(false);
+    if (!r.ok) { setErr("Código incorrecto o vencido. Pídenos uno nuevo."); return; }
+    onAuthed();
+  }
+
+  return (
+    <div className="relative flex min-h-screen flex-col bg-[#15100c] px-6 py-10 text-cream">
+      {/* fondo con textura sutil */}
+      <div className="pointer-events-none absolute inset-0 opacity-40"
+        style={{ backgroundImage: "radial-gradient(circle at 20% 10%, rgba(176,141,87,.25), transparent 45%), radial-gradient(circle at 85% 85%, rgba(176,141,87,.15), transparent 40%)" }} />
+      <div className="relative z-10 mx-auto flex w-full max-w-sm flex-1 flex-col justify-center">
+        <div className="mb-8 text-center">
+          <Logo size={80} />
+          <h1 className="mt-4 font-display text-3xl font-bold tracking-tight">MELO BARBERSHOP</h1>
+          <p className="mt-1 text-sm text-cream/60">Tu cuenta personal en la barbería</p>
+        </div>
+
+        {stage === "PHONE" ? (
+          <div className="rounded-3xl border border-brass/25 bg-black/30 p-6 backdrop-blur">
+            <h2 className="font-display text-lg font-bold">Ingresa con tu celular</h2>
+            <p className="mt-1 text-xs text-cream/55">Te enviamos un código de verificación para entrar a tu cuenta. Si es tu primera vez, tu cuenta se crea sola.</p>
+            <Input
+              value={phone} onChange={(e) => setPhone(e.target.value)}
+              placeholder="300 123 4567" inputMode="tel" className="mt-4 h-12 border-brass/30 bg-[#211a13] text-base text-cream placeholder:text-cream/30"
+              onKeyDown={(e) => e.key === "Enter" && sendOtp()}
+            />
+            <Button className="mt-4 h-12 w-full bg-brass text-[#15100c] hover:bg-brass/90" disabled={busy} onClick={sendOtp}>
+              Enviarme el código
+            </Button>
+            {err ? <p className="mt-2 text-center text-xs text-red-300">{err}</p> : null}
+            <p className="mt-4 text-center text-[10px] leading-relaxed text-cream/40">
+              Al continuar aceptas nuestros términos de servicio. Tu número solo se usa para tu cuenta; nunca lo compartimos.
+            </p>
+          </div>
+        ) : (
+          <div className="rounded-3xl border border-brass/25 bg-black/30 p-6 backdrop-blur">
+            <h2 className="font-display text-lg font-bold">Verifica tu código</h2>
+            <p className="mt-1 text-xs text-cream/55">
+              Envíanos el código por WhatsApp (se abre tu chat con nosotros) o si estás en la barbería, dínoslo al barbero:
+            </p>
+            {otpCode ? (
+              <div className="mt-3 rounded-2xl border border-brass/30 bg-brass/10 px-4 py-3 text-center">
+                <div className="text-[10px] uppercase tracking-widest text-brass">Tu código</div>
+                <div className="font-display text-3xl font-bold tracking-[0.3em] text-cream">{otpCode}</div>
+                <a href={otpWhatsappLink(otpCode)} target="_blank" rel="noopener noreferrer"
+                  className="mt-2 inline-flex items-center gap-1 text-xs text-[#25D366] hover:underline">
+                  <Phone className="h-3.5 w-3.5" /> Enviarlo por WhatsApp
+                </a>
+              </div>
+            ) : null}
+            <Input
+              value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              placeholder="6 dígitos" inputMode="numeric" className="mt-4 h-12 border-brass/30 bg-[#211a13] text-center font-display text-xl tracking-[0.4em] text-cream placeholder:text-cream/30"
+              onKeyDown={(e) => e.key === "Enter" && checkOtp()}
+            />
+            <Button className="mt-4 h-12 w-full bg-brass text-[#15100c] hover:bg-brass/90" disabled={busy || code.length !== 6} onClick={checkOtp}>
+              Entrar a mi cuenta
+            </Button>
+            <button className="mt-3 w-full text-center text-xs text-cream/50 hover:text-cream" onClick={() => { setStage("PHONE"); setCode(""); }}>
+              Cambiar número
+            </button>
+            {err ? <p className="mt-2 text-center text-xs text-red-300">{err}</p> : null}
+          </div>
+        )}
+
+        <p className="relative z-10 mt-6 text-center text-[11px] text-cream/40">
+          {admin.site.footerPhone} · {admin.site.footerAddress}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================ ONBOARDING (nombre)
+function Onboarding({ client, onDone }: { client: Client; onDone: () => void }) {
+  const [first, setFirst] = useState(client.firstName);
+  const [last, setLast] = useState(client.lastName);
+  return (
+    <div className="flex min-h-screen flex-col bg-[#15100c] px-6 py-10 text-cream">
+      <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center">
+        <div className="text-center">
+          <CheckCircle2 className="mx-auto h-14 w-14 text-brass" />
+          <h1 className="mt-3 font-display text-2xl font-bold">¡Listo, tu cuenta está activa!</h1>
+          <p className="mt-1 text-sm text-cream/60">¿Cómo te llamas? Así te reservamos mejor.</p>
+        </div>
+        <div className="mt-6 space-y-2 rounded-3xl border border-brass/25 bg-black/30 p-6 backdrop-blur">
+          <Input value={first} onChange={(e) => setFirst(e.target.value)} placeholder="Nombre *" className="h-12 border-brass/30 bg-[#211a13] text-cream placeholder:text-cream/30" />
+          <Input value={last} onChange={(e) => setLast(e.target.value)} placeholder="Apellido" className="h-12 border-brass/30 bg-[#211a13] text-cream placeholder:text-cream/30" />
+          <Button
+            className="mt-2 h-12 w-full bg-brass text-[#15100c] hover:bg-brass/90"
+            disabled={first.trim().length < 2}
+            onClick={() => { completeProfile(client.id, first, last); onDone(); }}
+          >
+            Entrar a la app
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================ APP PRINCIPAL
+type ClientTab = "promos" | "booking" | "history" | "rewards" | "shop";
+
+export function ClientApp({ onExit }: { onExit: () => void }) {
+  useMeloDB(); // refleja en vivo los cambios del dueño y de la barbería
+  const client = currentClient();
+  const { dark, toggle } = useClientTheme();
+  const [tab, setTab] = useState<ClientTab>("promos");
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [needsOnboarding, setNeedsOnboarding] = useState(!client?.firstName);
+
+  useEffect(() => {
+    if (client && !client.firstName) setNeedsOnboarding(true);
+  }, [client?.firstName]);
+
+  if (!client) return <AuthScreen onAuthed={() => setNeedsOnboarding(!currentClient()?.firstName)} />;
+  if (needsOnboarding) return <Onboarding client={client} onDone={() => setNeedsOnboarding(false)} />;
+
+  const membership = activeMembership(client.id);
+  const loyalty = loyaltyProgress(client.id);
+  const db = getDB();
+  const unread = db.notifications.filter((n) => n.userId === `CLIENT:${client.id}` && !n.read).length;
+
+  const tabs: Array<{ id: ClientTab; label: string; icon: React.ReactNode }> = [
+    { id: "promos", label: "Inicio", icon: <Sparkles className="h-4 w-4" /> },
+    { id: "booking", label: "Reservar", icon: <CalendarDays className="h-4 w-4" /> },
+    { id: "history", label: "Historial", icon: <HistoryIcon className="h-4 w-4" /> },
+    { id: "rewards", label: "Beneficios", icon: <Gift className="h-4 w-4" /> },
+    { id: "shop", label: "Catálogo", icon: <ShoppingBag className="h-4 w-4" /> },
+  ];
+
+  return (
+    <div className={cn("min-h-screen pb-24", dark ? "bg-[#15100c] text-cream" : "bg-cream text-ink")}>
+      {/* ===== encabezado con marca, tema y salir ===== */}
+      <header className={cn("sticky top-0 z-20 border-b px-4 pt-3 backdrop-blur", dark ? "border-brass/20 bg-[#15100c]/90" : "border-ink/10 bg-cream/90")}>
+        <div className="mx-auto flex max-w-md items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Logo size={36} />
+            <div>
+              <div className="font-display text-sm font-bold leading-none">MELO</div>
+              <div className="text-[10px] opacity-60 leading-none mt-0.5">Barbershop</div>
+            </div>
+            {membership ? (
+              <span className="ml-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold" style={{ background: "rgba(176,141,87,.18)", color: "#b08d57" }}>
+                <Crown className="h-3 w-3" /> {membership.planName}
+              </span>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-1">
+            <button onClick={toggle} aria-label="Cambiar tema" className={cn("rounded-full p-2 transition", dark ? "text-cream/70 hover:bg-white/10" : "text-ink/60 hover:bg-ink/5")}>
+              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <button aria-label="Notificaciones" onClick={() => setNotifOpen(!notifOpen)}
+              className={cn("relative rounded-full p-2 transition", dark ? "text-cream/70 hover:bg-white/10" : "text-ink/60 hover:bg-ink/5")}>
+              <Bell className="h-4 w-4" />
+              {unread > 0 ? <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-brass" /> : null}
+            </button>
+            <button onClick={onExit} aria-label="Cerrar sesión" className={cn("rounded-full p-2 transition", dark ? "text-cream/70 hover:bg-white/10" : "text-ink/60 hover:bg-ink/5")}>
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* ===== navegación superior tipo carrusel (sin hamburguesa) ===== */}
+        <nav className="mx-auto mt-3 max-w-md" aria-label="Secciones de la app">
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar px-1 pb-2">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium transition-all active:scale-95",
+                  tab === t.id
+                    ? "bg-brass text-[#15100c] shadow-[0_4px_16px_rgba(176,141,87,.45)]"
+                    : dark ? "bg-white/8 text-cream/70 hover:bg-white/15" : "bg-ink/5 text-ink/70 hover:bg-ink/10",
+                )}
+              >
+                {t.icon} {t.label}
+              </button>
+            ))}
+          </div>
+        </nav>
+      </header>
+
+      {/* panel de notificaciones del cliente (interno, siempre disponible sin permisos) */}
+      {notifOpen ? (
+        <div className="mx-auto mt-2 max-w-md">
+          <div className={cn("rounded-2xl border p-3", dark ? "border-brass/25 bg-[#211a13]" : "border-ink/10 bg-white")}>
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider opacity-60">Tus notificaciones</span>
+              <button onClick={() => {
+                if (unread > 0) {
+                  mutateDB((d) => { for (const n of d.notifications) if (n.userId === `CLIENT:${client.id}`) n.read = true; });
+                }
+                setNotifOpen(false);
+              }} aria-label="Cerrar notificaciones" className="opacity-50 hover:opacity-100"><X className="h-4 w-4" /></button>
+            </div>
+            {(() => {
+              const mine = getDB().notifications.filter((n) => n.userId === `CLIENT:${client.id}`).slice(0, 12).reverse();
+              if (mine.length === 0) return <div className="py-3 text-center text-xs opacity-50">Sin notificaciones por ahora.</div>;
+              return (
+                <div className="max-h-64 space-y-1.5 overflow-y-auto">
+                  {mine.map((n) => (
+                    <div key={n.id} className={cn("rounded-xl px-3 py-2", dark ? "bg-white/5" : "bg-cream", !n.read && "ring-1 ring-brass/50")}>
+                      <div className="text-xs font-semibold">{n.title}</div>
+                      <div className="text-[11px] opacity-70">{n.message}</div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      ) : null}
+
+      <main className="mx-auto max-w-md px-4 pt-4">
+        {tab === "promos" ? <PromosHome client={client} onGo={setTab} dark={dark} /> : null}
+        {tab === "booking" ? <ClientBooking client={client} dark={dark} /> : null}
+        {tab === "history" ? <ClientHistory client={client} dark={dark} /> : null}
+        {tab === "rewards" ? <ClientRewards client={client} dark={dark} onGo={setTab} /> : null}
+        {tab === "shop" ? <ClientShop client={client} dark={dark} onGo={setTab} /> : null}
+      </main>
+    </div>
+  );
+}
+
+// ============================================================ A. INICIO — PROMOS + RESUMEN
+function PromosHome({ client, onGo, dark }: { client: Client; onGo: (t: ClientTab) => void; dark: boolean }) {
+  const db = getDB();
+  const admin = getAdminData();
+  const site = admin.site;
+  const today = dateKeyInBogota(new Date());
+  const promos = db.promos
+    .filter((p) => p.active && (!p.startsAt || p.startsAt <= today) && (!p.endsAt || p.endsAt >= today))
+    .sort((a, b) => a.order - b.order);
+  const loyalty = loyaltyProgress(client.id);
+  const membership = activeMembership(client.id);
+  const history = clientHistory(client.id);
+  const nextAppt = history.appts.find((a) => a.status === "RESERVED" || a.status === "CONFIRMED");
+  const card = dark ? "border-brass/20 bg-white/5" : "border-ink/10 bg-white";
+
+  return (
+    <div className="space-y-4 pb-8">
+      {/* saludo */}
+      <div>
+        <h1 className="font-display text-2xl font-bold">Hola, {client.firstName} 👋</h1>
+        <p className="text-xs opacity-60">{site.heroBadge} · {site.footerAddress}</p>
+      </div>
+
+      {/* próxima cita */}
+      {nextAppt ? (
+        <button onClick={() => onGo("history")} className={cn("w-full rounded-2xl border p-4 text-left transition active:scale-[0.98]", card)}>
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-[10px] uppercase tracking-wider opacity-60">Tu próxima cita</div>
+              <div className="mt-0.5 font-display text-base font-bold">
+                {(() => { const p = partsInBogota(new Date(nextAppt.startTime)); return `${DIAS_CORTOS[p.dow]} ${p.day} ${MESES_CORTOS[p.month - 1]} · ${p.hours}:${String(p.minutes).padStart(2, "0")}`; })()}
+              </div>
+              <div className="text-xs opacity-70">
+                {db.services.find((s) => s.id === nextAppt.serviceId)?.name ?? "Servicio"} · {db.barbers.find((b) => b.id === nextAppt.barberId)?.name ?? "Barbero"}
+              </div>
+            </div>
+            <ChevronRight className="h-5 w-5 opacity-40" />
+          </div>
+        </button>
+      ) : null}
+
+      {/* carrusel de promociones del dueño */}
+      {promos.length > 0 ? (
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="font-display text-base font-bold">Para ti</h2>
+          </div>
+          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4">
+            {promos.map((p) => (
+              <div key={p.id} className="relative w-64 shrink-0 overflow-hidden rounded-2xl border border-brass/25">
+                {p.mediaMode === "VIDEO" && p.mediaSrc ? (
+                  <video src={p.mediaSrc} className="h-36 w-full object-cover" muted loop autoPlay playsInline />
+                ) : p.mediaSrc ? (
+                  <img src={p.mediaSrc} alt={p.title} className="h-36 w-full object-cover" />
+                ) : (
+                  <div className="flex h-36 w-full items-center justify-center bg-gradient-to-br from-[#2a1f14] to-[#15100c]">
+                    <Scissors className="h-8 w-8 text-brass/60" />
+                  </div>
+                )}
+                <div className={cn("p-3", dark ? "bg-white/5" : "bg-white")}>
+                  <div className="font-display text-sm font-bold leading-tight">{p.title}</div>
+                  <div className="mt-0.5 line-clamp-2 text-xs opacity-70">{p.subtitle}</div>
+                  {p.link ? (
+                    <a href={p.link} className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-brass">
+                      Ver más <ArrowRight className="h-3 w-3" />
+                    </a>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {/* resumen: visitas + membresía */}
+      <div className={cn("rounded-2xl border p-4", card)}>
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider opacity-60">Tus visitas</div>
+            <div className="font-display text-2xl font-bold">{loyalty?.visits ?? 0}</div>
+            {loyalty?.next ? (
+              <div className="text-xs opacity-70">Te faltan {loyalty.nextIn} para «{loyalty.next.name}»</div>
+            ) : (
+              <div className="text-xs opacity-70">¡Nivel de visita completado!</div>
+            )}
+          </div>
+          <button onClick={() => onGo("rewards")} className="rounded-full bg-brass/15 p-3 text-brass transition active:scale-95" aria-label="Ver beneficios">
+            <Gift className="h-5 w-5" />
+          </button>
+        </div>
+        {loyalty?.next ? (
+          <div className={cn("mt-3 h-2.5 overflow-hidden rounded-full", dark ? "bg-white/10" : "bg-ink/10")}>
+            <div className="h-full rounded-full bg-gradient-to-r from-brass to-[#d4af37] transition-all"
+              style={{ width: `${Math.min(100, (loyalty.visits / loyalty.next.requiredVisits) * 100)}%` }} />
+          </div>
+        ) : null}
+      </div>
+
+      {/* accesos rápidos */}
+      <div className="grid grid-cols-2 gap-3">
+        <button onClick={() => onGo("booking")} className={cn("rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
+          <CalendarDays className="h-5 w-5 text-brass" />
+          <div className="mt-2 font-display text-sm font-bold">Reservar cita</div>
+          <div className="text-[11px] opacity-60">Elige barbero y hora</div>
+        </button>
+        <button onClick={() => onGo("shop")} className={cn("rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
+          <Crown className="h-5 w-5 text-brass" />
+          <div className="mt-2 font-display text-sm font-bold">Membresías</div>
+          <div className="text-[11px] opacity-60">{membership ? "Tu plan activo" : "Vuélvete socio"}</div>
+        </button>
+      </div>
+
+      {/* horario real de la barbería */}
+      <div className={cn("rounded-2xl border p-4", card)}>
+        <div className="font-display text-sm font-bold">Horario de la barbería</div>
+        <div className="mt-1 space-y-0.5 text-xs opacity-70">
+          {site.footerHoursMode === "AUTO" ? derivedFooterHoursClient().map((h, i) => <div key={i}>{h}</div>) : site.footerHours.map((h, i) => <div key={i}>{h}</div>)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Horario derivado: mismo cálculo del store, reutilizable en el cliente. */
+function derivedFooterHoursClient(): string[] {
+  const { effectiveFooterHours } = require("@/lib/store") as typeof import("@/lib/store");
+  return effectiveFooterHours();
+}
+
+// ============================================================ B. RESERVAS
+function ClientBooking({ client, dark }: { client: Client; dark: boolean }) {
+  const tick = useMeloDB();
+  const db = getDB();
+  const services = db.services.filter((s) => s.active);
+  const barbers = db.barbers.filter((b) => b.active);
+  const [serviceId, setServiceId] = useState<string | null>(null);
+  const [barberChoice, setBarberChoice] = useState<string>("ANY");
+  const [date, setDate] = useState(dateKeyInBogota(new Date()));
+  const [time, setTime] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null); // código de cita
+  const card = dark ? "border-brass/20 bg-white/5" : "border-ink/10 bg-white";
+
+  // días próximos (21) — se reevalúan en vivo
+  const days = useMemo(() => {
+    const today = dateKeyInBogota(new Date());
+    return Array.from({ length: 21 }, (_, i) => {
+      const key = new Date(`${today}T12:00:00-05:00`);
+      key.setDate(key.getDate() + i);
+      return dateKeyInBogota(key);
+    });
+  }, [tick]);
+
+  const slots = useMemo<Array<{ time: string; startMin: number }>>(() => {
+    if (!serviceId) return [];
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { slotsForService } = require("@/lib/engines/booking") as typeof import("@/lib/engines/booking");
+    return slotsForService(getDB(), serviceId, date, barberChoice);
+  }, [serviceId, date, barberChoice, tick]);
+
+  function confirm() {
+    if (!serviceId || !time) return;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { createAppointment } = require("@/lib/engines/booking") as typeof import("@/lib/engines/booking");
+    try {
+      const service = db.services.find((s) => s.id === serviceId)!;
+      const appt = createAppointment({
+        barberId: barberChoice,
+        serviceId,
+        dateKey: date,
+        startMin: slots.find((s) => s.time === time)!.startMin,
+        clientName: `${client.firstName} ${client.lastName}`.trim() || client.phone,
+        clientPhone: client.phone,
+        clientId: client.id, // 2.0: la cita queda ligada a su cuenta
+        origin: "PUBLIC",
+        createdByName: "App cliente",
+      });
+      setDone(appt.code);
+    } catch (e) {
+      setDone("ERR:" + (e as Error).message);
+    }
+  }
+
+  if (done) {
+    const err = done.startsWith("ERR:");
+    return (
+      <div className={cn("rounded-3xl border p-8 text-center", card)}>
+        {err ? (
+          <>
+            <X className="mx-auto h-12 w-12 text-red-400" />
+            <h2 className="mt-2 font-display text-lg font-bold">No pudimos reservar</h2>
+            <p className="mt-1 text-xs opacity-70">{done.slice(4)}</p>
+          </>
+        ) : (
+          <>
+            <CheckCircle2 className="mx-auto h-12 w-12 text-brass" />
+            <h2 className="mt-2 font-display text-lg font-bold">¡Cita agendada!</h2>
+            <p className="mt-1 text-xs opacity-70">Tu código: <b className="font-display tracking-widest">{done}</b></p>
+            <p className="mt-1 text-xs opacity-60">Te esperamos puntual. La verás en tu historial.</p>
+          </>
+        )}
+        <Button className="mt-5 bg-brass text-[#15100c] hover:bg-brass/90" onClick={() => { setDone(null); setTime(null); }}>
+          {err ? "Intentar de nuevo" : "Reservar otra"}
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4 pb-8">
+      <h1 className="font-display text-xl font-bold">Reservar cita</h1>
+
+      {/* 1. servicio */}
+      <div>
+        <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">Servicio</div>
+        <div className="grid grid-cols-2 gap-2">
+          {services.map((s) => (
+            <button key={s.id} onClick={() => { setServiceId(s.id); setTime(null); }}
+              className={cn("rounded-2xl border p-3 text-left transition active:scale-[0.97]",
+                serviceId === s.id ? "border-brass bg-brass/15" : card)}>
+              <div className="text-xs font-semibold leading-tight">{s.name}</div>
+              <div className="mt-1 text-[10px] opacity-60">{s.durationMin} min</div>
+              <div className="mt-0.5 font-display text-sm font-bold text-brass">{cop(s.price)}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 2. barbero */}
+      <div>
+        <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">Barbero</div>
+        <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+          <button onClick={() => setBarberChoice("ANY")}
+            className={cn("shrink-0 rounded-2xl border px-4 py-3 text-xs font-medium transition active:scale-95",
+              barberChoice === "ANY" ? "border-brass bg-brass/15" : card)}>
+            Cualquiera
+          </button>
+          {barbers.map((b) => (
+            <button key={b.id} onClick={() => setBarberChoice(b.id)}
+              className={cn("flex shrink-0 items-center gap-2 rounded-2xl border px-3 py-2.5 transition active:scale-95",
+                barberChoice === b.id ? "border-brass bg-brass/15" : card)}>
+              {b.photo ? <img src={b.photo} alt={b.name} className="h-8 w-8 rounded-xl object-cover" />
+                : <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brass/20 font-display text-xs font-bold text-brass">{b.name.split(" ").map((w) => w[0]).slice(0, 2).join("")}</span>}
+              <span className="text-xs font-medium">{b.name}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 3. día */}
+      <div>
+        <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">Día</div>
+        <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+          {days.map((key) => {
+            const d = new Date(`${key}T12:00:00-05:00`);
+            const p = partsInBogota(d);
+            return (
+              <button key={key} onClick={() => { setDate(key); setTime(null); }}
+                className={cn("flex w-14 shrink-0 flex-col items-center rounded-2xl border py-2 transition active:scale-95",
+                  date === key ? "border-brass bg-brass/15" : card)}>
+                <span className="text-[9px] uppercase opacity-60">{DIAS_CORTOS[p.dow]}</span>
+                <span className="font-display text-lg font-bold">{p.day}</span>
+                <span className="text-[9px] opacity-60">{MESES_CORTOS[p.month - 1]}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 4. hora */}
+      {serviceId ? (
+        <div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">Hora</div>
+          {slots.length === 0 ? (
+            <div className={cn("rounded-2xl border border-dashed p-4 text-center text-xs opacity-60", dark ? "border-brass/20" : "border-ink/15")}>
+              No hay horas libres ese día con ese barbero. Prueba otro día o barbero.
+            </div>
+          ) : (
+            <div className="grid grid-cols-4 gap-2">
+              {slots.map((s) => (
+                <button key={s.time} onClick={() => setTime(s.time)}
+                  className={cn("rounded-xl border py-2 text-xs font-semibold transition active:scale-95",
+                    time === s.time ? "border-brass bg-brass text-[#15100c]" : card)}>
+                  {s.time}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {/* confirmar */}
+      <Button className="h-12 w-full bg-brass text-[#15100c] hover:bg-brass/90 disabled:opacity-40"
+        disabled={!serviceId || !time} onClick={confirm}>
+        Confirmar mi cita <ArrowRight className="ml-1 h-4 w-4" />
+      </Button>
+    </div>
+  );
+}
+
+// ============================================================ C. HISTORIAL
+function ClientHistory({ client, dark }: { client: Client; dark: boolean }) {
+  const { appts, visits } = clientHistory(client.id);
+  const db = getDB();
+  const card = dark ? "border-brass/20 bg-white/5" : "border-ink/10 bg-white";
+  const upcoming = appts.filter((a) => ["RESERVED", "CONFIRMED", "IN_ATTENTION"].includes(a.status));
+  const past = appts.filter((a) => ["COMPLETED", "CANCELLED", "NO_SHOW"].includes(a.status));
+  const totalPagado = past.filter((a) => a.status === "COMPLETED")
+    .reduce((s, a) => s + a.priceSnapshot - a.discount, 0);
+
+  return (
+    <div className="space-y-4 pb-8">
+      <div className="flex items-end justify-between">
+        <h1 className="font-display text-xl font-bold">Mi historial</h1>
+        <div className="text-right">
+          <div className="text-[10px] uppercase opacity-60">Invertido en ti</div>
+          <div className="font-display text-lg font-bold text-brass">{cop(totalPagado)}</div>
+        </div>
+      </div>
+
+      {upcoming.length > 0 ? (
+        <div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">Próximas citas</div>
+          <div className="space-y-2">
+            {upcoming.map((a) => {
+              const p = partsInBogota(new Date(a.startTime));
+              return (
+                <div key={a.id} className={cn("flex items-center justify-between rounded-2xl border p-3.5", card)}>
+                  <div>
+                    <div className="font-display text-sm font-bold">{DIAS_CORTOS[p.dow]} {p.day} {MESES_CORTOS[p.month - 1]} · {p.hours}:{String(p.minutes).padStart(2, "0")}</div>
+                    <div className="text-xs opacity-70">
+                      {db.services.find((s) => s.id === a.serviceId)?.name} · {db.barbers.find((b) => b.id === a.barberId)?.name}
+                    </div>
+                  </div>
+                  <span className="rounded-full bg-brass/15 px-2.5 py-1 text-[10px] font-semibold text-brass">
+                    {a.status === "IN_ATTENTION" ? "En atención" : a.status === "CONFIRMED" ? "Confirmada" : "Reservada"}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      <div>
+        <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">Visitas</div>
+        {past.length === 0 ? (
+          <div className={cn("rounded-2xl border border-dashed p-6 text-center text-xs opacity-60", dark ? "border-brass/20" : "border-ink/15")}>
+            Aún no tienes visitas. ¡Reserva tu primera cita y la verás aquí!
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {past.map((a) => {
+              const p = partsInBogota(new Date(a.startTime));
+              const cancelada = a.status !== "COMPLETED";
+              return (
+                <div key={a.id} className={cn("rounded-2xl border p-3.5", card, cancelada && "opacity-50")}>
+                  <div className="flex items-center justify-between">
+                    <div className="font-display text-sm font-bold">{DIAS_CORTOS[p.dow]} {p.day} {MESES_CORTOS[p.month - 1]} · {p.hours}:{String(p.minutes).padStart(2, "0")}</div>
+                    {cancelada ? <span className="text-[10px] uppercase opacity-60">{a.status === "CANCELLED" ? "Cancelada" : "No asistió"}</span> : null}
+                  </div>
+                  <div className="text-xs opacity-70">
+                    {db.services.find((s) => s.id === a.serviceId)?.name} · {db.barbers.find((b) => b.id === a.barberId)?.name}
+                  </div>
+                  {a.status === "COMPLETED" ? (
+                    <div className="mt-1 flex items-center justify-between text-xs">
+                      <span className="opacity-70">Valor pagado</span>
+                      <span className="font-display font-bold">{cop(a.priceSnapshot - a.discount)}</span>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================ D. BENEFICIOS Y RECOMPENSAS
+function ClientRewards({ client, onGo, dark }: { client: Client; onGo: (t: ClientTab) => void; dark: boolean }) {
+  const db = getDB();
+  const loyalty = loyaltyProgress(client.id);
+  const membership = activeMembership(client.id);
+  const [redeemed, setRedeemed] = useState<string | null>(null);
+  const card = dark ? "border-brass/20 bg-white/5" : "border-ink/10 bg-white";
+  if (!loyalty) return null;
+
+  return (
+    <div className="space-y-4 pb-8">
+      <h1 className="font-display text-xl font-bold">Mis beneficios</h1>
+
+      {/* progreso del recorrido */}
+      <div className={cn("overflow-hidden rounded-3xl border p-5", card)}>
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider opacity-60">Visitas completadas</div>
+            <div className="font-display text-4xl font-bold">{loyalty.visits}</div>
+          </div>
+          <Gift className="h-8 w-8 text-brass/50" />
+        </div>
+
+        {/* recorrido visual: hitos */}
+        <div className="mt-5">
+          <div className="relative h-3 rounded-full bg-brass/15">
+            {loyalty.all.map((r) => (
+              <div key={r.id} className="absolute top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-brass bg-[#15100c]"
+                style={{ left: `calc(${Math.min(100, (r.requiredVisits / (loyalty.all[loyalty.all.length - 1]?.requiredVisits || 10)) * 100)}% - 8px)`,
+                  opacity: loyalty.visits >= r.requiredVisits ? 1 : 0.35 }} />
+            ))}
+            <div className="h-full rounded-full bg-gradient-to-r from-brass to-[#d4af37]"
+              style={{ width: `${Math.min(100, (loyalty.visits / (loyalty.all[loyalty.all.length - 1]?.requiredVisits || 10)) * 100)}%` }} />
+          </div>
+          <div className="mt-2 flex justify-between text-[10px] opacity-60">
+            {loyalty.all.map((r) => (
+              <span key={r.id} className={cn(loyalty.visits >= r.requiredVisits && "font-bold text-brass")}>
+                {r.requiredVisits}· {r.name.split(" ").slice(0, 2).join(" ")}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* recompensas listas para usar */}
+      {loyalty.unlocked.length > 0 ? (
+        <div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">Listas para usar</div>
+          <div className="space-y-2">
+            {loyalty.unlocked.map((g) => (
+              <div key={g.rewardId} className={cn("flex items-center justify-between rounded-2xl border p-4", card)}>
+                <div className="flex items-center gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brass/15"><Gift className="h-5 w-5 text-brass" /></span>
+                  <div>
+                    <div className="font-display text-sm font-bold">{g.name}</div>
+                    <div className="text-[10px] opacity-60">Desbloqueada · muéstrala al barbero</div>
+                  </div>
+                </div>
+                <Button size="sm" className="bg-brass text-[#15100c] hover:bg-brass/90"
+                  onClick={() => { redeemReward(client.id, g.rewardId); setRedeemed(g.rewardId); }}>
+                  Usar
+                </Button>
+              </div>
+            ))}
+          </div>
+          {redeemed ? (
+            <div className={cn("mt-2 rounded-xl border p-3 text-center text-xs", dark ? "border-brass/30 bg-brass/10 text-brass" : "border-brass/30 bg-brass/10 text-brass-dark")}>
+              ¡Recompensa usada! El barbero la valida en tu próxima visita.
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <div className={cn("rounded-2xl border border-dashed p-5 text-center text-xs opacity-60", dark ? "border-brass/20" : "border-ink/15")}>
+          {loyalty.next ? (
+            <>Te faltan <b>{loyalty.nextIn}</b> visita{loyalty.nextIn === 1 ? "" : "s"} para «{loyalty.next.name}».</>
+          ) : "Aún no hay recompensas configuradas."}
+        </div>
+      )}
+
+      {/* historial de recompensas usadas */}
+      {loyalty.used.length > 0 ? (
+        <div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">Ya utilizadas</div>
+          <div className="space-y-1.5">
+            {loyalty.used.map((h, i) => (
+              <div key={i} className={cn("flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs", card)}>
+                <span>{h.name}</span>
+                <span className="opacity-50">{partsInBogota(new Date(h.usedAt)).day} {MESES_CORTOS[partsInBogota(new Date(h.usedAt)).month - 1]}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {/* membresía activa */}
+      {membership ? (
+        <div className="rounded-3xl border p-5" style={{ borderColor: membership.planName === "VIP" ? "#b08d57" : "#8a6d3b", background: "rgba(176,141,87,.08)" }}>
+          <div className="flex items-center gap-2">
+            <Crown className="h-5 w-5 text-brass" />
+            <div className="font-display text-base font-bold">Membresía {membership.planName}</div>
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
+            <div><span className="opacity-60">Renueva:</span> {partsInBogota(new Date(membership.renewsAt)).day} {MESES_CORTOS[partsInBogota(new Date(membership.renewsAt)).month - 1]}</div>
+            <div><span className="opacity-60">Valor:</span> {cop(membership.monthlyPrice)}</div>
+          </div>
+          <div className="mt-2 space-y-1">
+            {membership.includes.map((i, idx) => {
+              const svc = db.services.find((s) => s.id === i.serviceId);
+              return (
+                <div key={idx} className="flex justify-between text-xs">
+                  <span>{svc?.name ?? "Servicio"}</span>
+                  <span className="opacity-60">{i.used}/{i.qty} usados</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <button onClick={() => onGo("shop")} className={cn("flex w-full items-center justify-between rounded-2xl border p-4 transition active:scale-[0.98]", card)}>
+          <div className="flex items-center gap-3">
+            <Crown className="h-5 w-5 text-brass" />
+            <div>
+              <div className="font-display text-sm font-bold">Vuélvete socio</div>
+              <div className="text-[11px] opacity-60">Cortes garantizados + descuentos</div>
+            </div>
+          </div>
+          <ChevronRight className="h-4 w-4 opacity-40" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ============================================================ E. CATÁLOGO (servicios, membresías, vitrina)
+function ClientShop({ client, onGo, dark }: { client: Client; onGo: (t: ClientTab) => void; dark: boolean }) {
+  const db = getDB();
+  const membership = activeMembership(client.id);
+  const [sub, setSub] = useState<"services" | "plans" | "custom" | "shop">("services");
+  const card = dark ? "border-brass/20 bg-white/5" : "border-ink/10 bg-white";
+  const services = db.services.filter((s) => s.active);
+  const plans = db.membershipPlans.filter((p) => p.active);
+  const products = db.products.filter((p) => p.active && (!p.memberOnly || membership));
+
+  const tabs: Array<{ id: typeof sub; label: string }> = [
+    { id: "services", label: "Servicios" },
+    { id: "plans", label: "Membresías" },
+    { id: "custom", label: "A tu medida" },
+    { id: "shop", label: "Vitrina" },
+  ];
+
+  return (
+    <div className="space-y-4 pb-8">
+      <h1 className="font-display text-xl font-bold">Catálogo</h1>
+
+      <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+        {tabs.map((t) => (
+          <button key={t.id} onClick={() => setSub(t.id)}
+            className={cn("shrink-0 rounded-full px-3.5 py-2 text-xs font-medium transition active:scale-95",
+              sub === t.id ? "bg-brass text-[#15100c]" : dark ? "bg-white/8 text-cream/70" : "bg-ink/5 text-ink/70")}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {sub === "services" ? (
+        <div className="space-y-2">
+          {services.map((s) => (
+            <div key={s.id} className={cn("rounded-2xl border p-4", card)}>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="font-display text-base font-bold">{s.name}</div>
+                  <div className="mt-0.5 text-xs opacity-70">{s.description}</div>
+                  <div className="mt-1 text-[10px] opacity-50">{s.durationMin} min{membership ? ` · socio: −${membership.memberDiscountPct}%` : ""}</div>
+                </div>
+                <div className="text-right">
+                  <div className="font-display text-lg font-bold text-brass">{cop(s.price)}</div>
+                  <Button size="sm" variant="outline" className="mt-1 h-8 border-brass/40 text-xs text-brass" onClick={() => onGo("booking")}>Reservar</Button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {sub === "plans" ? <MembershipPlans client={client} dark={dark} /> : null}
+      {sub === "custom" ? <CustomMembershipBuilder client={client} dark={dark} /> : null}
+
+      {sub === "shop" ? (
+        <div>
+          {membership ? (
+            <div className="mb-3 rounded-xl bg-brass/10 px-3 py-2 text-center text-[11px] text-brass">
+              Como socio {membership.planName} tienes −{membership.shopDiscountPct}% en vitrina
+            </div>
+          ) : null}
+          <div className="grid grid-cols-2 gap-2">
+            {products.map((p) => {
+              const price = membership ? Math.round(p.price * (1 - membership.shopDiscountPct / 100)) : p.price;
+              return (
+                <div key={p.id} className={cn("overflow-hidden rounded-2xl border", card)}>
+                  {p.photo ? <img src={p.photo} alt={p.name} className="h-28 w-full object-cover" />
+                    : <div className={cn("flex h-28 w-full items-center justify-center", dark ? "bg-white/5" : "bg-cream")}><ShoppingBag className="h-7 w-7 opacity-20" /></div>}
+                  <div className="p-2.5">
+                    <div className="text-xs font-semibold leading-tight">{p.name}</div>
+                    <div className="text-[9px] opacity-50">{p.brand} · stock {p.stock}</div>
+                    <div className="mt-1 flex items-center justify-between">
+                      <span className="font-display text-sm font-bold text-brass">{cop(price)}</span>
+                      {membership && p.price > price ? <span className="text-[9px] line-through opacity-40">{cop(p.price)}</span> : null}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <p className="mt-3 text-center text-[10px] opacity-50">Pregunta por estos productos en la barbería.</p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+// ---- planes prediseñados ----
+function MembershipPlans({ client, dark }: { client: Client; dark: boolean }) {
+  const db = getDB();
+  const [picked, setPicked] = useState<string | null>(null);
+  const plans = db.membershipPlans.filter((p) => p.active);
+  const card = dark ? "border-brass/20 bg-white/5" : "border-ink/10 bg-white";
+
+  return (
+    <div className="space-y-3">
+      {plans.map((p) => (
+        <div key={p.id} className={cn("rounded-3xl border-2 p-5", card)} style={{ borderColor: p.color }}>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Crown className="h-5 w-5" style={{ color: p.color }} />
+              <span className="font-display text-lg font-bold">{p.name}</span>
+            </div>
+            <div className="text-right">
+              <div className="font-display text-xl font-bold" style={{ color: p.color }}>{cop(p.monthlyPrice)}</div>
+              <div className="text-[10px] opacity-50">al mes</div>
+            </div>
+          </div>
+          <p className="mt-1 text-xs opacity-70">{p.description}</p>
+          <ul className="mt-2 space-y-1">
+            {p.includes.map((i, idx) => (
+              <li key={idx} className="flex items-center gap-1.5 text-xs">
+                <CheckCircle2 className="h-3.5 w-3.5" style={{ color: p.color }} />
+                {i.qty}× {db.services.find((s) => s.id === i.serviceId)?.name ?? "servicio"} al mes
+              </li>
+            ))}
+            {p.perks.map((perk, idx) => (
+              <li key={idx} className="flex items-center gap-1.5 text-xs opacity-75">
+                <CheckCircle2 className="h-3.5 w-3.5" style={{ color: p.color }} /> {perk}
+              </li>
+            ))}
+          </ul>
+          <Button className="mt-3 w-full" style={{ background: p.color, color: "#15100c" }}
+            onClick={() => {
+              const plan = {
+                id: p.id, name: p.name, monthlyPrice: p.monthlyPrice, description: p.description,
+                includes: p.includes, memberDiscountPct: p.memberDiscountPct, shopDiscountPct: p.shopDiscountPct,
+                perks: p.perks, terms: p.terms, color: p.color,
+              };
+              subscribeMembership(client.id, plan, false); // pago en caja: se registra al pasar
+              setPicked(p.id);
+            }}>
+            Activar {p.name}
+          </Button>
+        </div>
+      ))}
+      {picked ? (
+        <div className={cn("rounded-2xl border p-4 text-center text-xs", card)}>
+          ✅ Membresía <b>{db.membershipPlans.find((x) => x.id === picked)?.name}</b> activada. El pago se registra en caja al pasar por la barbería.
+          <Button size="sm" variant="outline" className="mt-2 block w-full border-brass/40 text-brass" onClick={() => setPicked(null)}>Entendido</Button>
+        </div>
+      ) : (
+        <p className="text-center text-[10px] opacity-50">Sin permanencia: cancela cuando quieras desde tus beneficios.</p>
+      )}
+    </div>
+  );
+}
+
+// ---- constructor de membresía personalizada ----
+function CustomMembershipBuilder({ client, dark }: { client: Client; dark: boolean }) {
+  const db = getDB();
+  const services = db.services.filter((s) => s.active);
+  const [qty, setQty] = useState<Record<string, number>>({});
+  const [done, setDone] = useState(false);
+  const card = dark ? "border-brass/20 bg-white/5" : "border-ink/10 bg-white";
+  const picks = services.map((s) => ({ service: s, qty: qty[s.id] ?? 0 })).filter((p) => p.qty > 0);
+  const price = customPackagePrice(picks, { minPrice: 30000, discountPerExtra: 5, maxDiscountPct: 20 });
+
+  return (
+    <div className="space-y-3">
+      <div className={cn("rounded-2xl border p-4", card)}>
+        <div className="font-display text-sm font-bold">Arma tu propio plan</div>
+        <p className="text-[11px] opacity-60">Elige cuántos de cada servicio quieres al mes. Más variedad = más descuento (hasta 20%).</p>
+      </div>
+      {services.map((s) => (
+        <div key={s.id} className={cn("flex items-center justify-between rounded-2xl border p-3.5", card)}>
+          <div>
+            <div className="text-xs font-semibold">{s.name}</div>
+            <div className="text-[10px] opacity-50">{cop(s.price)} c/u</div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button aria-label="Menos" className={cn("h-8 w-8 rounded-lg transition active:scale-90", dark ? "bg-white/10" : "bg-ink/5")}
+              onClick={() => setQty((q) => ({ ...q, [s.id]: Math.max(0, (q[s.id] ?? 0) - 1) }))}>
+              <Minus className="h-3.5 w-3.5 mx-auto" />
+            </button>
+            <span className="w-4 text-center font-display text-sm font-bold">{qty[s.id] ?? 0}</span>
+            <button aria-label="Más" className="h-8 w-8 rounded-lg bg-brass/20 text-brass transition active:scale-90"
+              onClick={() => setQty((q) => ({ ...q, [s.id]: (q[s.id] ?? 0) + 1 }))}>
+              <Plus className="h-3.5 w-3.5 mx-auto" />
+            </button>
+          </div>
+        </div>
+      ))}
+      {picks.length > 0 ? (
+        <div className={cn("rounded-2xl border p-4", card)}>
+          {price.breakdown.map((b, i) => (
+            <div key={i} className="flex justify-between text-xs">
+              <span>{b.qty}× {b.name}</span><span className="opacity-60">{cop(b.price)}</span>
+            </div>
+          ))}
+          <div className="my-2 border-t border-current/10" />
+          {price.discountPct > 0 ? (
+            <div className="flex justify-between text-xs text-brass">
+              <span>Descuento por combinación (−{price.discountPct}%)</span>
+            </div>
+          ) : null}
+          <div className="mt-1 flex items-center justify-between">
+            <span className="text-xs opacity-60">Tu plan mensual</span>
+            <span className="font-display text-xl font-bold text-brass">{cop(price.total)}</span>
+          </div>
+          <Button className="mt-3 w-full bg-brass text-[#15100c] hover:bg-brass/90"
+            disabled={done} onClick={() => {
+              const plan = {
+                id: null, name: "Personalizada", monthlyPrice: price.total,
+                description: "Plan armado a tu medida", includes: picks.map((p) => ({ serviceId: p.service.id, qty: p.qty })),
+                memberDiscountPct: 5, shopDiscountPct: 10, perks: ["5% en servicios adicionales", "10% en vitrina"], terms: "Sin permanencia.", color: "#b08d57",
+              };
+              subscribeMembership(client.id, plan, false);
+              setDone(true);
+            }}>
+            {done ? "Plan creado" : "Crear mi plan"}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+

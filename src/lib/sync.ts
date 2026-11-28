@@ -25,7 +25,9 @@ const POLL_MS = 4000;
 // ============================ claves de mezcla por colección ============================
 type CollKey =
   | "barbers" | "services" | "appointments" | "payments" | "commissionRules" | "commissions"
-  | "adjustments" | "settlements" | "expenses" | "auditLogs" | "notifications" | "posts" | "comments";
+  | "adjustments" | "settlements" | "expenses" | "auditLogs" | "notifications" | "posts" | "comments"
+  // 2.0
+  | "clients" | "rewards" | "promos" | "membershipPlans" | "memberships" | "products" | "campaigns";
 
 const COLLECTIONS: Array<{ key: CollKey; union: boolean }> = [
   // union: mezclar por id (nunca perder una reserva hecha en otro dispositivo)
@@ -40,6 +42,14 @@ const COLLECTIONS: Array<{ key: CollKey; union: boolean }> = [
   { key: "notifications", union: true },
   { key: "posts", union: true },
   { key: "comments", union: true },
+  // 2.0: clientes, membresías, productos… (union por id: nunca se pierden)
+  { key: "clients", union: true },
+  { key: "rewards", union: true },
+  { key: "promos", union: true },
+  { key: "membershipPlans", union: true },
+  { key: "memberships", union: true },
+  { key: "products", union: true },
+  { key: "campaigns", union: true },
   // reemplazo: el dueño edita el catálogo/equipo en un solo lugar a la vez
   { key: "barbers", union: false },
   { key: "services", union: false },

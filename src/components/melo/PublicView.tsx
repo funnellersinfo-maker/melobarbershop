@@ -3,7 +3,7 @@
 // (hero con imagen/video/carrusel, horarios, membrete, FAQ) + wizard de reserva
 // que envía el resumen al WhatsApp del negocio + perfiles públicos de barberos.
 import { useEffect, useMemo, useState } from "react";
-import { getAdminData, getDB, deviceId, type Barber, type Service, type Post, type Comment } from "@/lib/store";
+import { getAdminData, getDB, deviceId, effectiveFooterHours, type Barber, type Service, type Post, type Comment } from "@/lib/store";
 import { cop } from "@/lib/money";
 import { DIAS_CORTOS, MESES_CORTOS, dateKeyInBogota, partsInBogota, addDaysKey } from "@/lib/time";
 import { BrandLockup, PoleStripe, Chip, Logo, SectionTitle, useMeloDB } from "@/components/melo/ui";
@@ -12,8 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import {
-  Scissors, CalendarDays, Clock, CheckCircle2, ChevronLeft, ChevronRight, Sparkles,
-  Phone, MapPin, Settings, Star, Heart, MessageCircle, Play, ChevronDown, Send,
+  Scissors, CalendarDays, Clock, CheckCircle2, ChevronLeft, ChevronRight, Sparkles, Camera,
+  Phone, MapPin, Settings, Star, Heart, MessageCircle, Play, ChevronDown, Send, Smartphone,
 } from "lucide-react";
 
 // ============================================================ WIZARD
@@ -58,8 +58,10 @@ function BookingWizard({ onHome }: { onHome: () => void }) {
   const tick = useMeloDB(); // reacciona al instante si el dueño guarda barberos/servicios mientras el cliente elige
   const db = getDB();
   const admin = getAdminData();
-  const services = useMemo(() => db.services.filter((s) => s.active), [tick, db.services.length]);
-  const barbers = useMemo(() => db.barbers.filter((b) => b.active), [tick, db.barbers.length]);
+  // deps completas: un cambio de precio/nombre sin cambiar la cantidad TAMBIÉN
+  // debe refrescar (fix de auditoría: antes solo se recalculaba si cambiaba el total)
+  const services = useMemo(() => getDB().services.filter((s) => s.active), [tick]);
+  const barbers = useMemo(() => getDB().barbers.filter((b) => b.active), [tick]);
 
   const [serviceId, setServiceId] = useState<string | null>(null);
   const [barberChoice, setBarberChoice] = useState<string>("ANY");
@@ -535,6 +537,9 @@ function BarberPublicProfile({ barber, onBack }: { barber: Barber; onBack: () =>
                   </span>
                 </div>
                 {c.text ? <p className="mt-1 text-sm text-ink-soft">{c.text}</p> : null}
+                {c.photo ? (
+                  <img src={c.photo} alt="Foto de la reseña" className="mt-2 max-h-44 rounded-xl object-cover" loading="lazy" />
+                ) : null}
               </div>
             ))}
           </div>
@@ -659,10 +664,33 @@ function ReviewDirectView({ barber, onExit }: { barber: Barber; onExit: () => vo
   const [name, setName] = useState("");
   const [rating, setRating] = useState(0);
   const [text, setText] = useState("");
+  const [photo, setPhoto] = useState<string | null>(null); // 2.0: foto opcional comprimida
   const [done, setDone] = useState(false);
   const db = getDB();
   const reviews = db.comments.filter((c) => c.barberId === barber.id && c.postId === null && !c.hidden && c.rating);
   const avg = reviews.length ? reviews.reduce((s, c) => s + (c.rating ?? 0), 0) / reviews.length : 0;
+
+  /** Lee la foto, la reescala a máx 640px y la comprime a JPEG ~0.7 (peso controlado). */
+  function pickPhoto(file: File) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const src = String(reader.result);
+      const img = new Image();
+      img.onload = () => {
+        const max = 640;
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        setPhoto(canvas.toDataURL("image/jpeg", 0.7));
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+  }
 
   function send() {
     if (name.trim().length < 2 || rating < 1) return;
@@ -677,6 +705,7 @@ function ReviewDirectView({ barber, onExit }: { barber: Barber; onExit: () => vo
         rating,
         text: text.trim().slice(0, 600),
         createdAt: new Date().toISOString(),
+        photo, // 2.0: foto opcional adjunta
       });
     });
     setDone(true);
@@ -735,6 +764,19 @@ function ReviewDirectView({ barber, onExit }: { barber: Barber; onExit: () => vo
             <div className="mt-5 space-y-2">
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Tu nombre *" />
               <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Cuéntale cómo te fue (opcional)" />
+              {/* 2.0: foto opcional */}
+              <div className="flex items-center gap-3 rounded-xl border border-ink/10 px-3 py-2">
+                <label className="cursor-pointer text-xs text-brass-dark hover:underline">
+                  <Camera className="mr-1 inline h-3.5 w-3.5" /> {photo ? "Cambiar foto" : "Agregar foto (opcional)"}
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) pickPhoto(f); }} />
+                </label>
+                {photo ? (
+                  <span className="flex items-center gap-2">
+                    <img src={photo} alt="" className="h-10 w-10 rounded-lg object-cover" />
+                    <button onClick={() => setPhoto(null)} aria-label="Quitar foto" className="text-xs text-ink-soft hover:text-melo-dark">(quitar)</button>
+                  </span>
+                ) : null}
+              </div>
             </div>
 
             <Button
@@ -758,7 +800,7 @@ function ReviewDirectView({ barber, onExit }: { barber: Barber; onExit: () => vo
 }
 
 // ============================================================ VISTA PÚBLICA
-export function PublicView({ onLogin }: { onLogin: () => void }) {
+export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; onOpenClientApp?: () => void }) {
   useMeloDB(); // el sitio público refleja en vivo los barberos/servicios que el dueño guarda
   const admin = getAdminData();
   const db = getDB();
@@ -801,6 +843,11 @@ export function PublicView({ onLogin }: { onLogin: () => void }) {
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
           <BrandLockup />
           <div className="flex items-center gap-2">
+            {onOpenClientApp ? (
+              <Button variant="outline" className="border-brass text-brass-dark hover:bg-brass/10" onClick={onOpenClientApp}>
+                <Smartphone className="mr-2 h-4 w-4" /> Mi cuenta
+              </Button>
+            ) : null}
             {site.showSocialHero ? (
               <Button variant="outline" className="border-brass text-brass-dark hover:bg-brass/10" onClick={() => setSocialOpen(!socialOpen)}>
                 <Sparkles className="mr-2 h-4 w-4" /> {socialOpen ? "Ver reservas" : "Ver comunidad"}
@@ -1057,8 +1104,9 @@ export function PublicView({ onLogin }: { onLogin: () => void }) {
           </div>
           <div className="text-sm">
             <div className="mb-2 font-display text-base text-cream">Horario</div>
-            {site.footerHours.map((h, i) => (
-              <div key={i} className={i === site.footerHours.length - 1 ? "text-cream/50" : "text-cream/70"}>{h}</div>
+            {/* 2.0: fuente única de verdad — se deriva de la disponibilidad real salvo modo MANUAL */}
+            {effectiveFooterHours().map((h, i) => (
+              <div key={i} className="text-cream/70">{h}</div>
             ))}
           </div>
           <div className="text-sm">

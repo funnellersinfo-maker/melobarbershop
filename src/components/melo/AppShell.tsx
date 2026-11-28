@@ -14,13 +14,16 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import {
   LayoutDashboard, CalendarDays, Wallet, Percent, HandCoins, SlidersHorizontal, Receipt, Scissors, Users, BarChart3,
   Bell, History, Settings, LogOut, CheckCheck, Clock, ChevronDown, MessageSquareShare, QrCode,
+  Gift, Crown, ShoppingBag, Megaphone, Sparkles,
 } from "lucide-react";
 import { fmtDateMedium, timeHMInBogota } from "@/lib/time";
 
 export type ViewId =
   | "dashboard" | "agenda" | "payments" | "commissions" | "settlements" | "adjustments"
   | "expenses" | "catalog" | "workers" | "reports" | "notifications" | "audit" | "settings"
-  | "social" | "share" | "myProfile" | "myAvailability";
+  | "social" | "share" | "myProfile" | "myAvailability"
+  // 2.0
+  | "crm" | "loyalty" | "memberships" | "products" | "promos" | "marketing";
 
 export function AppShell({
   user,
@@ -64,6 +67,12 @@ export function AppShell({
         { id: "expenses", label: "Gastos", icon: <Receipt className="h-4 w-4" />, show: true },
         { id: "catalog", label: "Catálogo", icon: <Scissors className="h-4 w-4" />, show: true },
         { id: "workers", label: "Equipo", icon: <Users className="h-4 w-4" />, show: true },
+        { id: "crm", label: "Clientes (CRM)", icon: <Users className="h-4 w-4" />, show: true },
+        { id: "loyalty", label: "Fidelización", icon: <Gift className="h-4 w-4" />, show: true },
+        { id: "memberships", label: "Membresías", icon: <Crown className="h-4 w-4" />, show: true },
+        { id: "products", label: "Vitrina", icon: <ShoppingBag className="h-4 w-4" />, show: true },
+        { id: "promos", label: "Promos app", icon: <Sparkles className="h-4 w-4" />, show: true },
+        { id: "marketing", label: "Marketing", icon: <Megaphone className="h-4 w-4" />, show: true },
         { id: "share", label: "Compartir", icon: <QrCode className="h-4 w-4" />, show: true },
         { id: "social", label: "Comunidad", icon: <MessageSquareShare className="h-4 w-4" />, show: true },
         { id: "reports", label: "Reportes", icon: <BarChart3 className="h-4 w-4" />, show: true },

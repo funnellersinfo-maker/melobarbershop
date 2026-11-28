@@ -3,6 +3,8 @@
 // Todo persiste en localStorage; un JSON completo por clave "melo.db.v1".
 // Persistencia del admin: "melo.adminData.v1" (sitio, notificaciones, extras).
 
+import { dateKeyInBogota } from "@/lib/time";
+
 export const DB_KEY = "melo.db.v1";
 export const ADMIN_KEY = "melo.adminData.v1";
 export const SESSION_KEY = "melo.session.v1";
@@ -49,6 +51,7 @@ export type Appointment = {
   status: AppointmentStatus;
   clientName: string;
   clientPhone: string | null;
+  clientId: string | null; // 2.0: cliente registrado que reservó (null = huésped)
   startTime: string; // ISO UTC
   endTime: string;
   priceSnapshot: number;
@@ -56,12 +59,13 @@ export type Appointment = {
   notes: string | null;
   cancelReason: string | null;
   completedAt: string | null;
+  visitCounted?: boolean; // 2.0: la visita ya sumó a fidelización (dedupe exacto)
   createdAt: string;
 };
 
 export type Payment = {
   id: string;
-  appointmentId: string;
+  appointmentId: string | null; // null = cobro no ligado a cita (2.0: membresías, productos)
   amount: number;
   method: "CASH" | "TRANSFER" | "CARD" | "OTHER";
   status: "CONFIRMED" | "PARTIALLY_REFUNDED" | "REFUNDED";
@@ -72,6 +76,8 @@ export type Payment = {
   receivedAt: string;
   registeredById: string;
   registeredByName: string;
+  category?: "SERVICE" | "MEMBERSHIP" | "PRODUCT" | "OTHER"; // 2.0: origen del dinero
+  refId?: string | null; // id de la membresía/producto cuando no hay cita
 };
 
 export type CommissionRule = {
@@ -178,7 +184,7 @@ export type Notification = {
   type: string;
   title: string;
   message: string;
-  userId: string; // "OWNER" o barberId
+  userId: string; // "OWNER", barberId o "CLIENT:<clientId>" (2.0)
   read: boolean;
   createdAt: string;
 };
@@ -205,6 +211,132 @@ export type Comment = {
   text: string;
   createdAt: string;
   hidden?: boolean;
+  photo?: string | null; // foto opcional de la reseña (dataURL comprimido)
+  reported?: boolean; // marcada por un cliente (cola de moderación)
+  clientId?: string | null; // cliente registrado que la escribió (opcional)
+};
+
+// ============================================================ ENTIDADES 2.0 — CLIENTES
+
+/** Cliente registrado en la app. El celular (normalizado) es el identificador único. */
+export type Client = {
+  id: string;
+  firstName: string;
+  lastName: string;
+  phone: string; // "+57300XXXXXXX" normalizado E.164
+  pinHash: string | null; // hash SHA-256(salt + pin) del OTP verificado (nunca el OTP)
+  createdAt: string;
+  lastLoginAt: string | null;
+  visitsCount: number; // visitas COMPLETADAS (dedupe por día) — fuente de fidelización
+  lastVisitAt: string | null;
+  rewardsAvailable: RewardGrant[]; // recompensas desbloqueadas y no usadas
+  rewardsHistory: Array<{ rewardId: string; name: string; usedAt: string }>;
+  membershipId: string | null; // membresía activa
+  notifPrefs: { push: boolean; promos: boolean; email: boolean };
+  theme: "light" | "dark" | "system";
+  registeredByBarberId: string | null; // conversión: qué barbero lo registró (QR plataforma)
+  notes: string; // notas internas del dueño (CRM)
+};
+
+/** Código OTP enviado al cliente (solo el hash vive en memoria). */
+export type OtpChallenge = {
+  phone: string;
+  codeHash: string; // SHA-256(phone + código + sal) — el código nunca se persiste
+  expiresAt: string; // 10 minutos
+  attempts: number; // máx 5
+  createdAt: string;
+};
+
+/** Recompensa configurada por el dueño (p.ej. 5ª visita → corte gratis). */
+export type Reward = {
+  id: string;
+  name: string;
+  description: string;
+  requiredVisits: number; // visitas completadas para desbloquear
+  serviceId: string | null; // servicio que se otorga (null = beneficio libre/descuento)
+  discountPct: number; // 0-100 (para beneficios tipo descuento)
+  active: boolean;
+};
+
+/** Recompensa desbloqueada de un cliente. */
+export type RewardGrant = {
+  rewardId: string;
+  name: string;
+  unlockedAt: string;
+  usedAt: string | null;
+};
+
+/** Promoción/banner del carrusel superior de la app del cliente. */
+export type Promo = {
+  id: string;
+  title: string;
+  subtitle: string;
+  mediaMode: "IMAGE" | "VIDEO";
+  mediaSrc: string | null; // dataURL o URL
+  link: string | null; // acción opcional (reservar, membresías…)
+  startsAt: string | null; // fechas de publicación (null = siempre)
+  endsAt: string | null;
+  order: number;
+  active: boolean;
+};
+
+/** Plan de membresía prediseñado (VIP / Royal / Black / configurables). */
+export type MembershipPlan = {
+  id: string;
+  name: string;
+  monthlyPrice: number;
+  description: string;
+  includes: Array<{ serviceId: string; qty: number }>; // servicios incluidos al mes
+  memberDiscountPct: number; // descuento en servicios adicionales
+  shopDiscountPct: number; // descuento en vitrina
+  perks: string[]; // beneficios listados
+  terms: string; // condiciones
+  active: boolean;
+  color: string; // acento visual del plan (hex)
+};
+
+/** Membresía activa de un cliente (prediseñada o personalizada). */
+export type Membership = {
+  id: string;
+  clientId: string;
+  planId: string | null; // null = personalizada
+  planName: string; // denormalizado para historial
+  monthlyPrice: number;
+  includes: Array<{ serviceId: string; qty: number; used: number }>; // usos consumidos
+  memberDiscountPct: number;
+  shopDiscountPct: number;
+  perks: string[];
+  startsAt: string;
+  renewsAt: string; // próxima renovación
+  status: "ACTIVE" | "PAUSED" | "CANCELLED";
+  createdAt: string;
+};
+
+/** Producto de la vitrina. */
+export type Product = {
+  id: string;
+  name: string;
+  brand: string;
+  description: string;
+  photo: string | null;
+  price: number;
+  cost: number; // para margen de contribución
+  stock: number;
+  memberOnly: boolean; // exclusivo socios
+  active: boolean;
+};
+
+/** Campaña de marketing segmentada. */
+export type Campaign = {
+  id: string;
+  name: string;
+  segment: "NEW" | "RECURRENT" | "INACTIVE" | "VISITS_N" | "NO_MEMBERSHIP" | "MEMBERS_ACTIVE" | "MEMBERS_EXPIRING" | "REWARD_UNLOCKED" | "ALL";
+  segmentParam: number; // p.ej. N visitas para VISITS_N
+  title: string;
+  body: string;
+  createdAt: string;
+  sentAt: string | null;
+  sentCount: number;
 };
 
 // ============================================================ DB PRINCIPAL
@@ -227,6 +359,14 @@ export type DB = {
   comments: Comment[];
   /** Días completamente cerrados para toda la barbería: "2026-11-24" -> motivo (fumigación, vacaciones…) */
   blockedDates: Record<string, string>;
+  // ---- 2.0 ----
+  clients: Client[];
+  rewards: Reward[];
+  promos: Promo[];
+  membershipPlans: MembershipPlan[];
+  memberships: Membership[];
+  products: Product[];
+  campaigns: Campaign[];
 };
 
 export const DEVICE_ID_KEY = "melo.deviceId.v1";
@@ -334,6 +474,39 @@ export function seedDB(): DB {
     posts: [],
     comments: [],
     blockedDates: {},
+    // ---- 2.0 ----
+    clients: [],
+    rewards: [
+      { id: "rwd-5v", name: "Beneficio 5ª visita", description: "Al completar tu 5ª visita te desbloqueamos un beneficio especial de la casa.", requiredVisits: 5, serviceId: EXAMPLE_SERVICE_ID, discountPct: 0, active: true },
+      { id: "rwd-10v", name: "Corte gratis 10ª visita", description: "Tu décima visita completada es gratis: ¡el corte lo paga la casa!", requiredVisits: 10, serviceId: EXAMPLE_SERVICE_ID, discountPct: 0, active: true },
+    ],
+    promos: [],
+    membershipPlans: [
+      {
+        id: "plan-vip", name: "VIP", monthlyPrice: 60000,
+        description: "Tu corte clásico garantizado cada mes + beneficios de socio.",
+        includes: [{ serviceId: EXAMPLE_SERVICE_ID, qty: 2 }],
+        memberDiscountPct: 10, shopDiscountPct: 10,
+        perks: ["2 cortes clásicos al mes", "10% de descuento en servicios adicionales", "10% de descuento en vitrina"],
+        terms: "Vigencia mensual con renovación automática opcional. Sin permanencia: puedes cancelar cuando quieras.",
+        active: true, color: "#b08d57",
+      },
+      {
+        id: "plan-royal", name: "Royal", monthlyPrice: 90000,
+        description: "Para los que no fallan: más cortes y mejores descuentos.",
+        includes: [{ serviceId: EXAMPLE_SERVICE_ID, qty: 4 }],
+        memberDiscountPct: 15, shopDiscountPct: 15,
+        perks: ["4 cortes clásicos al mes", "15% de descuento en servicios adicionales", "15% de descuento en vitrina"],
+        terms: "Vigencia mensual con renovación automática opcional. Sin permanencia: puedes cancelar cuando quieras.",
+        active: true, color: "#8a6d3b",
+      },
+    ],
+    memberships: [],
+    products: [
+      { id: "prd-1", name: "Pomada mate", brand: "Barbería", description: "Fijación media, acabado mate, aroma clásico.", photo: null, price: 25000, cost: 15000, stock: 10, memberOnly: false, active: true },
+      { id: "prd-2", name: "Aceite para barba", brand: "Barbería", description: "Nutre y controla la barba con aroma a madera.", photo: null, price: 30000, cost: 18000, stock: 8, memberOnly: false, active: true },
+    ],
+    campaigns: [],
   };
 }
 
@@ -410,9 +583,12 @@ export type SiteConfig = {
   footerEmail: string;
   footerWhatsapp: string; // número WhatsApp del negocio (reservas)
   footerHours: string[];
+  footerHoursMode: "AUTO" | "MANUAL"; // AUTO = derivado de la disponibilidad real (2.0)
   socialInstagram: string;
   socialFacebook: string;
   socialTiktok: string;
+  // ---- 2.0: tema visual de la app del cliente y del portal ----
+  clientTheme: "classic" | "noir" | "royal"; // estilos predefinidos del dueño
 };
 
 export type NotifConfig = {
@@ -519,6 +695,8 @@ export function seedAdminData(): AdminData {
       footerEmail: "",
       footerWhatsapp: "573213672594",
       footerHours: ["Martes a sábado", "10:00–13:00 · 14:00–19:00", "Domingo y lunes: cerrado"],
+      footerHoursMode: "AUTO", // 2.0: se deriva de la disponibilidad real salvo MANUAL
+      clientTheme: "classic", // 2.0: tema visual de la app del cliente
       socialInstagram: "",
       socialFacebook: "",
       socialTiktok: "",
@@ -618,6 +796,24 @@ export function getDB(): DB {
       // instalaciones con esquema v2 anterior a blockedDates: rellenar campos nuevos
       memDb = { ...stored, blockedDates: stored.blockedDates ?? {} };
     }
+    // ---- migración 2.0 en vivo: colecciones nuevas vacías (nunca rompe datos existentes)
+    if (!memDb.clients) memDb = { ...memDb, clients: [] };
+    if (!memDb.rewards) memDb = { ...memDb, rewards: [] };
+    if (!memDb.promos) memDb = { ...memDb, promos: [] };
+    if (!memDb.membershipPlans) memDb = { ...memDb, membershipPlans: [] };
+    if (!memDb.memberships) memDb = { ...memDb, memberships: [] };
+    if (!memDb.products) memDb = { ...memDb, products: [] };
+    if (!memDb.campaigns) memDb = { ...memDb, campaigns: [] };
+    // recompensas por defecto (5ª visita / 10ª visita) solo la primera vez
+    if (memDb.rewards.length === 0 && memDb.services.length > 0) {
+      memDb = {
+        ...memDb,
+        rewards: [
+          { id: "rwd-5v", name: "Beneficio 5ª visita", description: "Al completar tu 5ª visita te desbloqueamos un beneficio especial de la casa.", requiredVisits: 5, serviceId: memDb.services[0]?.id ?? null, discountPct: 0, active: true },
+          { id: "rwd-10v", name: "Corte gratis 10ª visita", description: "Tu décima visita completada es gratis: ¡el corte lo paga la casa!", requiredVisits: 10, serviceId: memDb.services[0]?.id ?? null, discountPct: 0, active: true },
+        ],
+      };
+    }
   }
   return memDb;
 }
@@ -640,7 +836,12 @@ export function getAdminData(): AdminData {
       return {
         ...stored,
         version: base.version,
-        site: { ...base.site, ...stored.site },
+        site: {
+          ...base.site,
+          ...stored.site,
+          footerHoursMode: stored.site.footerHoursMode ?? "AUTO", // 2.0: derivar de disponibilidad real
+          clientTheme: stored.site.clientTheme ?? base.site.clientTheme,
+        },
         notif: { ...base.notif, ...stored.notif },
         profile: { ...base.profile, ...(stored.profile ?? {}) },
         booking: sanitizeBookingConfig(stored.booking),
@@ -672,6 +873,66 @@ export function saveAdminData(data: AdminData) {
 /** Configuración de reservas vigente (siempre saneada). */
 export function getBookingConfig(): BookingConfig {
   return sanitizeBookingConfig(getAdminData().booking);
+}
+
+// ============================================================ HORARIOS: FUENTE ÚNICA DE VERDAD (2.0)
+/**
+ * Deriva las líneas de horario visibles (footer/membrete) desde la
+ * disponibilidad REAL de los barberos (availability) y los días bloqueados.
+ * Solo se usa cuando site.footerHoursMode === "AUTO": así el pie de página y el
+ * hero nunca vuelven a desviarse de los horarios que gobiernan las reservas.
+ */
+export function derivedFooterHours(): string[] {
+  const db = getDB();
+  const dias: Array<[number, string]> = [[2, "Lunes"], [3, "Martes"], [4, "Miércoles"], [5, "Jueves"], [6, "Viernes"], [7, "Sábado"], [1, "Domingo"]];
+  const hoy = dateKeyInBogota(new Date());
+  const lines: string[] = [];
+  // horario efectivo por día: un día está abierto si algún barbero activo tiene ventana
+  for (const [dow, nombre] of dias) {
+    let ventanas: string[] = [];
+    for (const b of db.barbers) {
+      if (!b.active) continue;
+      for (const w of db.availability[b.id] ?? []) {
+        if (w.dayOfWeek !== dow || !w.active) continue;
+        const seg = `${w.startTime}–${w.endTime}`;
+        if (!ventanas.includes(seg)) ventanas.push(seg);
+      }
+    }
+    // día bloqueado permanente para toda la barbería → cerrado
+    if (ventanas.length === 0) continue;
+    // próximos días bloqueados con motivo: se anotan
+    const bloqueadoProximo = Object.entries(db.blockedDates ?? {})
+      .filter(([k]) => k >= hoy && new Date(`${k}T12:00:00-05:00`).getDay() + 1 === dow)
+      .slice(0, 1);
+    if (bloqueadoProximo.length) {
+      lines.push(`${nombre}: cerrado (${bloqueadoProximo[0][1]})`);
+      continue;
+    }
+    lines.push(`${nombre}: ${ventanas.sort().join(" · ")}`);
+  }
+  if (lines.length === 0) return ["Horarios por definir en el panel"];
+  // compactar días con idéntico horario ("Mar–Vie: …")
+  const compact: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const [, horario] = lines[i].split(": ");
+    let j = i;
+    while (j + 1 < lines.length && lines[j + 1].split(": ")[1] === horario) j++;
+    const diasTxt = i === j ? lines[i].split(": ")[0] : `${lines[i].split(": ")[0]}–${lines[j].split(": ")[0]}`;
+    compact.push(`${diasTxt}: ${horario}`);
+    i = j + 1;
+  }
+  const diasAbiertos = new Set(compact.map((l) => l.split(": ")[0]));
+  const cerrados = dias.filter(([dow, nombre]) => !diasAbiertos.has(nombre) && !compact.some((l) => l.startsWith(nombre))).map(([, n]) => n);
+  if (cerrados.length) compact.push(`${cerrados.join(" y ")}: cerrado`);
+  return compact;
+}
+
+/** Horario que ve el cliente en el footer/membrete: derivado (AUTO) o manual. */
+export function effectiveFooterHours(): string[] {
+  const admin = getAdminData();
+  if (admin.site.footerHoursMode === "MANUAL") return admin.site.footerHours.filter((l) => l.trim().length > 0);
+  return derivedFooterHours();
 }
 
 /** Cambia la configuración de reservas (dueño o IA interna). true si persistió. */
@@ -736,7 +997,8 @@ export function pushNotification(
 // ============================================================ SESIÓN
 export type SessionUser =
   | { role: "OWNER"; id: "OWNER"; name: string }
-  | { role: "BARBER"; id: string; name: string };
+  | { role: "BARBER"; id: string; name: string }
+  | { role: "CLIENT"; id: string; name: string; phone: string }; // 2.0: cliente en su app
 
 export function getSession(): SessionUser | null {
   if (typeof window === "undefined") return null;
