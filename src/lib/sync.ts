@@ -57,20 +57,43 @@ const COLLECTIONS: Array<{ key: CollKey; union: boolean }> = [
   { key: "services", union: false },
 ];
 
-function stampOf(o: { createdAt?: string | null; completedAt?: string | null; receivedAt?: string | null; validFrom?: string | null }): string {
-  return String(o.createdAt ?? o.receivedAt ?? o.completedAt ?? o.validFrom ?? "");
+function stampOf(o: { createdAt?: string | null; updatedAt?: string | null; completedAt?: string | null; receivedAt?: string | null; validFrom?: string | null }): string {
+  // El sello más reciente entre todos los campos de tiempo: createdAt es fijo
+  // tras la creación, pero updatedAt/completedAt/receivedAt cambian con cada
+  // mutación real (cambio de estado, visita contada, reembolso…). Sin esto,
+  // un dispositivo con una copia vieja (cita RESERVED) "gana" el merge y
+  // revierte para siempre el estado nuevo del servidor (cita COMPLETED).
+  return String(o.updatedAt ?? o.createdAt ?? o.receivedAt ?? o.completedAt ?? o.validFrom ?? "");
 }
 
 function unionById<T extends { id: string }>(local: T[], remote: T[]): T[] {
+  // Base: todo lo remoto. La copia local solo gana cuando su sello es MÁS
+  // reciente (una mutación real hecha en este dispositivo); si el servidor
+  // tiene una versión más nueva (p. ej. la cita pasó a COMPLETED), se usa la
+  // del servidor. El sello vencedor viaja en updatedAt para que la siguiente
+  // ronda de merge no lo revierta.
   const map = new Map<string, T>();
   for (const r of remote) map.set(r.id, r);
   for (const l of local) {
     const r = map.get(l.id);
-    if (!r || stampOf(l as never) >= stampOf(r as never)) map.set(l.id, l);
+    if (!r || stampOf(l as never) > stampOf(r as never)) {
+      map.set(l.id, { ...l, updatedAt: stampOf(l as never) } as T);
+    } else if (r) {
+      map.set(r.id, { ...r, updatedAt: stampOf(r as never) } as T);
+    }
   }
   // conservar el orden de aparición (local primero, luego los remotos nuevos)
-  const seen = new Set(local.map((x) => x.id));
-  return [...local, ...Array.from(map.values()).filter((x) => !seen.has(x.id))];
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const l of local) {
+    const w = map.get(l.id);
+    if (w) out.push(w);
+    seen.add(l.id);
+  }
+  for (const r of Array.from(map.values())) {
+    if (!seen.has(r.id)) out.push(r);
+  }
+  return out;
 }
 
 function mergeAvailability(local: DB["availability"], remote: DB["availability"]): DB["availability"] {

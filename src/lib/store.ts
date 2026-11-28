@@ -59,6 +59,7 @@ export type Appointment = {
   notes: string | null;
   cancelReason: string | null;
   completedAt: string | null;
+  updatedAt?: string; // sello de la última mutación (para sincronizar con otros dispositivos)
   visitCounted?: boolean; // 2.0: la visita ya sumó a fidelización (dedupe exacto)
   createdAt: string;
 };
@@ -78,6 +79,7 @@ export type Payment = {
   registeredByName: string;
   category?: "SERVICE" | "MEMBERSHIP" | "PRODUCT" | "OTHER"; // 2.0: origen del dinero
   refId?: string | null; // id de la membresía/producto cuando no hay cita
+  updatedAt?: string; // sello de la última mutación (para sincronizar con otros dispositivos)
 };
 
 export type CommissionRule = {
@@ -236,6 +238,7 @@ export type Client = {
   theme: "light" | "dark" | "system";
   registeredByBarberId: string | null; // conversión: qué barbero lo registró (QR plataforma)
   notes: string; // notas internas del dueño (CRM)
+  updatedAt?: string; // sello de la última mutación (para sincronizar con otros dispositivos)
 };
 
 /** Código OTP enviado al cliente (solo el hash vive en memoria). */

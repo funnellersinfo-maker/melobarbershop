@@ -293,6 +293,7 @@ export function changeStatus(apptId: string, to: AppointmentStatus, actorName: s
     a.status = to;
     if (to === "CANCELLED") a.cancelReason = reason?.trim() || "Sin motivo";
     if (to === "COMPLETED") a.completedAt = new Date().toISOString();
+    a.updatedAt = new Date().toISOString(); // sello para sincronizar con otros dispositivos
   });
 
   const updated = getDB().appointments.find((a) => a.id === apptId)!;
@@ -349,6 +350,7 @@ export function completeAppointment(apptId: string, discount: number, actorName:
     a.status = "COMPLETED";
     a.discount = discount;
     a.completedAt = now.toISOString();
+    a.updatedAt = now.toISOString(); // sello para sincronizar con otros dispositivos
     d.commissions.push({
       id: cuid("com"),
       appointmentId: apptId,
@@ -439,6 +441,7 @@ export function rescheduleAppointment(apptId: string, dateKey: string, time: str
     a.barberId = barberId;
     a.startTime = startTime.toISOString();
     a.endTime = endTime.toISOString();
+    a.updatedAt = new Date().toISOString(); // sello para sincronizar con otros dispositivos
   });
   const updated = getDB().appointments.find((a) => a.id === apptId)!;
   audit("APPOINTMENT", apptId, "RESCHEDULE", actorName, before, updated);
@@ -483,6 +486,7 @@ export function registerPayment(params: {
     receivedAt: new Date().toISOString(),
     registeredById: params.registeredById,
     registeredByName: params.registeredByName,
+    updatedAt: new Date().toISOString(), // sello para sincronizar con otros dispositivos
   };
   mutateDB((d) => {
     d.payments.push(payment);
@@ -509,6 +513,7 @@ export function refundPayment(paymentId: string, amount: number, reason: string,
     pay.refundedAmount += Math.round(amount);
     pay.status = pay.refundedAmount >= pay.amount ? "REFUNDED" : "PARTIALLY_REFUNDED";
     pay.refundReason = reason.trim();
+    pay.updatedAt = new Date().toISOString(); // sello para sincronizar con otros dispositivos
   });
   const updated = getDB().payments.find((x) => x.id === paymentId)!;
   audit("PAYMENT", paymentId, "REFUND", actorName, before, updated);

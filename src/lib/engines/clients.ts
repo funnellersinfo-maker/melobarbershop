@@ -29,7 +29,10 @@ export function loginWithPhone(phoneRaw: string): { ok: boolean; client: Client 
   if (existing) {
     mutateDB((d) => {
       const c = d.clients.find((x) => x.id === existing.id);
-      if (c) c.lastLoginAt = new Date().toISOString();
+      if (c) {
+        c.lastLoginAt = new Date().toISOString();
+        c.updatedAt = new Date().toISOString(); // sello para sincronizar con otros dispositivos
+      }
     });
     setSession({ role: "CLIENT", id: existing.id, name: existing.firstName || "Cliente", phone });
     return { ok: true, client: existing, isNew: false };
@@ -74,6 +77,7 @@ export function completeProfile(clientId: string, firstName: string, lastName: s
     if (!c) return;
     c.firstName = firstName.trim().slice(0, 40);
     c.lastName = lastName.trim().slice(0, 40);
+    c.updatedAt = new Date().toISOString(); // sello para sincronizar con otros dispositivos
   });
   const c = getDB().clients.find((x) => x.id === clientId);
   if (c) setSession({ role: "CLIENT", id: c.id, name: c.firstName || "Cliente", phone: c.phone });
@@ -84,7 +88,10 @@ export function completeProfile(clientId: string, firstName: string, lastName: s
 export function markRegisteredBy(clientId: string, barberId: string | null): void {
   mutateDB((d) => {
     const c = d.clients.find((x) => x.id === clientId);
-    if (c && !c.registeredByBarberId) c.registeredByBarberId = barberId;
+    if (c && !c.registeredByBarberId) {
+      c.registeredByBarberId = barberId;
+      c.updatedAt = new Date().toISOString(); // sello para sincronizar con otros dispositivos
+    }
   });
 }
 
@@ -105,8 +112,10 @@ export function registerCompletedVisit(appointmentId: string): Reward[] {
     const c = a?.clientId ? d.clients.find((x) => x.id === a.clientId) : null;
     if (!a || !c) return;
     a.visitCounted = true;
+    a.updatedAt = new Date().toISOString(); // sello para sincronizar con otros dispositivos
     c.visitsCount += 1;
     c.lastVisitAt = new Date().toISOString();
+    c.updatedAt = new Date().toISOString(); // sello para sincronizar con otros dispositivos
     for (const r of d.rewards) {
       if (!r.active) continue;
       if (c.visitsCount >= r.requiredVisits && !c.rewardsAvailable.some((g) => g.rewardId === r.id)) {
@@ -166,6 +175,7 @@ export function redeemReward(clientId: string, rewardId: string): boolean {
     if (!grant) return;
     grant.usedAt = new Date().toISOString();
     c.rewardsHistory.push({ rewardId, name: reward.name, usedAt: new Date().toISOString() });
+    c.updatedAt = new Date().toISOString(); // sello para sincronizar con otros dispositivos
   });
   return ok.saved;
 }
