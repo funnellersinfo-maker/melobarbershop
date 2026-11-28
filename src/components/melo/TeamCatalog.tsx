@@ -558,23 +558,23 @@ export function AvailabilityEditor({ barberId, canEdit, note }: { barberId: stri
 
   const db = getDB();
   const rows = db.availability[barberId] ?? [];
-  const [draft, setDraft] = useState<Array<{ dayOfWeek: number; startTime: string; endTime: string }>>([]);
+  const [draft, setDraft] = useState<Array<{ dayOfWeek: number; startTime: string; endTime: string; active: boolean }>>([]);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!dirty) setDraft(rows.map((r) => ({ dayOfWeek: r.dayOfWeek, startTime: r.startTime, endTime: r.endTime })));
+    if (!dirty) setDraft(rows.map((r) => ({ dayOfWeek: r.dayOfWeek, startTime: r.startTime, endTime: r.endTime, active: r.active })));
   }, [tick, rows, dirty]);
 
   function addWindow(day: number) {
     setDirty(true);
-    setDraft((r) => [...r, { dayOfWeek: day, startTime: "10:00", endTime: "12:00" }]);
+    setDraft((r) => [...r, { dayOfWeek: day, startTime: "10:00", endTime: "12:00", active: true }]);
   }
   function removeRow(i: number) {
     setDirty(true);
     setDraft((r) => r.filter((_, idx) => idx !== i));
   }
-  function update(i: number, patch: Partial<{ dayOfWeek: number; startTime: string; endTime: string }>) {
+  function update(i: number, patch: Partial<{ dayOfWeek: number; startTime: string; endTime: string; active: boolean }>) {
     setDirty(true);
     setDraft((r) => r.map((row, idx) => (idx === i ? { ...row, ...patch } : row)));
   }
@@ -583,8 +583,19 @@ export function AvailabilityEditor({ barberId, canEdit, note }: { barberId: stri
     setBusy(true);
     try {
       const before = [...rows];
+      const now = new Date().toISOString();
       mutateDB((d) => {
-        d.availability[barberId] = draft.map((r) => ({ ...r, active: true }));
+        // conserva el sello de las ventanas que no cambian (para el merge del sync);
+        // el sello nuevo solo en las que sí cambiaron, con el estado active REAL
+        const prev = new Map((d.availability[barberId] ?? []).map((w) => [`${w.dayOfWeek}:${w.startTime}:${w.endTime}`, w]));
+        d.availability[barberId] = draft.map((r) => {
+          const key = `${r.dayOfWeek}:${r.startTime}:${r.endTime}`;
+          const old = prev.get(key);
+          const changed = !old || old.active !== r.active;
+          // sello siempre presente: o el cambio es nuevo (now) o hereda el
+          // previo; si no había, now — para que el merge del sync tenga base
+          return { ...r, updatedAt: changed ? now : (old?.updatedAt ?? now) };
+        });
       });
       audit("AVAILABILITY", barberId, "UPDATE", "Propietario", before, draft);
       toast({ title: "Disponibilidad guardada", description: "Los nuevos horarios aplican para futuras reservas." });
@@ -622,6 +633,20 @@ export function AvailabilityEditor({ barberId, canEdit, note }: { barberId: stri
                   <Label className="text-xs">Hasta</Label>
                   <Input type="time" value={r.endTime} onChange={(e) => update(i, { endTime: e.target.value })} className="w-28" />
                 </div>
+                {/* activo/inactivo por ventana: lo que se guarda es lo que queda */}
+                <button
+                  type="button"
+                  onClick={() => update(i, { active: !r.active })}
+                  className={cn(
+                    "h-9 rounded-lg border px-3 text-xs font-semibold transition",
+                    r.active
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                      : "border-ink/15 bg-ink/5 text-ink-soft hover:bg-ink/10",
+                  )}
+                  title={r.active ? "Ventana activa: recibe citas. Toca para desactivarla." : "Ventana inactiva: NO recibe citas ese tramo. Toca para activarla."}
+                >
+                  {r.active ? "Activo" : "Inactivo"}
+                </button>
                 <Button variant="ghost" size="icon" className="text-melo-dark" onClick={() => removeRow(i)} aria-label="Quitar"><span className="text-lg leading-none">×</span></Button>
               </div>
             ))}

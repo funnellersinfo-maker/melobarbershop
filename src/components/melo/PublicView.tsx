@@ -3,7 +3,8 @@
 // (hero con imagen/video/carrusel, horarios, membrete, FAQ) + wizard de reserva
 // que envía el resumen al WhatsApp del negocio + perfiles públicos de barberos.
 import { useEffect, useMemo, useState } from "react";
-import { getAdminData, getDB, deviceId, effectiveFooterHours, type Barber, type Service, type Post, type Comment } from "@/lib/store";
+import { getAdminData, getDB, deviceId, effectiveFooterHours, mutateDB, type Barber, type Service, type Post, type Comment } from "@/lib/store";
+import { slotsForService, createAppointment } from "@/lib/engines/booking";
 import { cop } from "@/lib/money";
 import { DIAS_CORTOS, MESES_CORTOS, dateKeyInBogota, partsInBogota, addDaysKey } from "@/lib/time";
 import { BrandLockup, PoleStripe, Chip, Logo, SectionTitle, useMeloDB } from "@/components/melo/ui";
@@ -94,8 +95,6 @@ function BookingWizard({ onHome }: { onHome: () => void }) {
 
   const slots = useMemo<Slot[]>(() => {
     if (!serviceId) return [];
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { slotsForService } = require("@/lib/engines/booking") as typeof import("@/lib/engines/booking");
     return slotsForService(getDB(), serviceId, date, barberChoice);
     // tick: si el dueño cambia duración, intervalo entre cortes o rango de horas, los slots se recalculan al instante
   }, [serviceId, date, barberChoice, step, tick]);
@@ -103,7 +102,6 @@ function BookingWizard({ onHome }: { onHome: () => void }) {
   // helpers de slots por barbero (se recalculan al cambiar selección)
   function slotsFor(choice: string): Slot[] {
     if (!serviceId) return [];
-    const { slotsForService } = require("@/lib/engines/booking") as typeof import("@/lib/engines/booking");
     return slotsForService(getDB(), serviceId, date, choice);
   }
 
@@ -114,7 +112,6 @@ function BookingWizard({ onHome }: { onHome: () => void }) {
 
   function confirmAndSend() {
     if (!service || !time) return;
-    const { createAppointment } = require("@/lib/engines/booking") as typeof import("@/lib/engines/booking");
     const barberName =
       barberChoice === "ANY"
         ? "El primero disponible"
@@ -440,7 +437,7 @@ function BarberPublicProfile({ barber, onBack }: { barber: Barber; onBack: () =>
   const dev = deviceId();
 
   function toggleLike(post: Post) {
-    const { mutateDB } = require("@/lib/store") as typeof import("@/lib/store");
+    
     mutateDB((d) => {
       const p = d.posts.find((x) => x.id === post.id);
       if (!p) return;
@@ -557,7 +554,7 @@ function PostComments({ post, onReload }: { post: Post; onReload: () => void }) 
 
   function send() {
     if (!text.trim()) return;
-    const { mutateDB } = require("@/lib/store") as typeof import("@/lib/store");
+    
     mutateDB((d) => {
       d.comments.push({
         id: `cmt-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
@@ -610,7 +607,7 @@ function ReviewForm({ barberId, onDone }: { barberId: string; onDone: () => void
 
   function send() {
     if (name.trim().length < 2) return;
-    const { mutateDB } = require("@/lib/store") as typeof import("@/lib/store");
+    
     mutateDB((d) => {
       d.comments.push({
         id: `cmt-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
@@ -694,7 +691,7 @@ function ReviewDirectView({ barber, onExit }: { barber: Barber; onExit: () => vo
 
   function send() {
     if (name.trim().length < 2 || rating < 1) return;
-    const { mutateDB } = require("@/lib/store") as typeof import("@/lib/store");
+    
     mutateDB((d) => {
       d.comments.push({
         id: `cmt-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,

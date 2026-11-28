@@ -4,7 +4,7 @@
 // Nada técnico, todo agrupado y en lenguaje claro.
 import { useEffect, useState } from "react";
 import {
-  getAdminData, saveAdminData, getDB, isOwnerPremium, ownerAutoXP, seedOwnerProfile, sanitizeBookingConfig,
+  getAdminData, saveAdminData, getDB, mutateDB, isOwnerPremium, ownerAutoXP, seedOwnerProfile, sanitizeBookingConfig,
   type SiteConfig, type NotifConfig, type OwnerProfile, type BookingConfig,
 } from "@/lib/store";
 import { LEVELS, barberLevel } from "@/components/melo/Dashboards";
@@ -178,7 +178,6 @@ export function SettingsView() {
                     onChange={(e) => {
                       const v = Number(e.target.value);
                       if (!Number.isFinite(v)) return;
-                      const { mutateDB } = require("@/lib/store") as typeof import("@/lib/store");
                       const { saved } = mutateDB((d) => {
                         const sv = d.services.find((x) => x.id === s.id);
                         if (sv) sv.durationMin = Math.max(5, Math.min(300, Math.round(v)));

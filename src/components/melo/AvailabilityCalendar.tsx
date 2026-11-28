@@ -8,8 +8,8 @@
 // agenda pública de reservas.
 
 import { useEffect, useMemo, useState } from "react";
-import { getDB, type SessionUser, type TimeBlock } from "@/lib/store";
-import { createTimeBlock, deleteTimeBlock, timeBlocksHit } from "@/lib/engines/booking";
+import { getDB, mutateDB, audit, type SessionUser, type TimeBlock } from "@/lib/store";
+import { createTimeBlock, deleteTimeBlock, timeBlocksHit, setBarberDayClosed, isBarberDayClosed } from "@/lib/engines/booking";
 import { SectionTitle, Chip } from "@/components/melo/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -69,7 +69,8 @@ export function AvailabilityCalendarView({ user }: { user: SessionUser }) {
 
   /** Info de un día para pintar el calendario. */
   function dayInfo(key: string) {
-    const closed = !!db.blockedDates?.[key];
+    const closed = !!db.blockedDates?.[key]; // cierre de TODA la barbería (solo el dueño)
+    const myClosure = isBarberDayClosed(db, barberScope, key); // cierre propio de este barbero
     const blocks = (db.timeBlocks ?? []).filter(
       (tb) => tb.dateKey === key && (tb.barberId === "ALL" || tb.barberId === barberScope)
     );
@@ -77,7 +78,7 @@ export function AvailabilityCalendarView({ user }: { user: SessionUser }) {
     const dow = new Date(`${key}T12:00:00-05:00`).getDay();
     const hasWindows = (db.availability[barberScope] ?? []).some((w) => w.dayOfWeek === dow && w.active);
     const past = key < todayKey;
-    return { closed, blocks, hasWindows, past };
+    return { closed, myClosure, blocks, hasWindows, past };
   }
 
   return (
@@ -134,18 +135,21 @@ export function AvailabilityCalendarView({ user }: { user: SessionUser }) {
                   className={cn(
                     "relative flex aspect-square flex-col items-center justify-center rounded-xl border text-center transition hover:shadow-md active:scale-95",
                     info.closed
-                      ? "border-melo/50 bg-melo/10"
-                      : info.blocks.length > 0
-                        ? "border-warn/50 bg-warn/10"
-                        : info.hasWindows
-                          ? "border-ink/10 bg-white hover:border-brass"
-                          : "border-ink/5 bg-cream/60 opacity-70",
+                      ? "border-melo/50 bg-melo/10" // cerrado TODA la barbería
+                      : info.myClosure
+                        ? "border-red-400/60 bg-red-50" // día cerrado SOLO por este barbero
+                        : info.blocks.length > 0
+                          ? "border-warn/50 bg-warn/10"
+                          : info.hasWindows
+                            ? "border-ink/10 bg-white hover:border-brass"
+                            : "border-ink/5 bg-cream/60 opacity-70",
                     cell.key === todayKey && "ring-2 ring-brass",
                   )}
                   aria-label={`Día ${dayNum}`}
                 >
                   <span className={cn("font-display text-sm font-bold", info.past && "opacity-40")}>{dayNum}</span>
                   {info.closed ? <CalendarX2 className="h-3.5 w-3.5 text-melo-dark" /> : null}
+                  {info.myClosure && !info.closed ? <CalendarX2 className="h-3.5 w-3.5 text-red-500" /> : null}
                   {info.blocks.length > 0 ? <Lock className="h-3.5 w-3.5 text-warn" /> : null}
                   {info.blocks.length > 0 ? <span className="text-[9px] text-ink-soft">{info.blocks.length}</span> : null}
                 </button>
@@ -186,13 +190,15 @@ function DayEditor({ dateKey, barberScope, barberName, isOwner, onClose }: {
   const blocks = (db.timeBlocks ?? []).filter(
     (tb) => tb.dateKey === dateKey && (tb.barberId === "ALL" || tb.barberId === barberScope)
   );
-  const dayClosed = !!db.blockedDates?.[dateKey];
+  const shopClosed = !!db.blockedDates?.[dateKey]; // cierre de toda la barbería
+  const myClosure = db.barberClosures?.[barberScope]?.[dateKey] ?? null; // cierre propio de este barbero
   const [from, setFrom] = useState("13:00");
   const [to, setTo] = useState("14:00");
   const [reason, setReason] = useState("Almuerzo");
   const [scope, setScope] = useState<"SELF" | "ALL">(isOwner ? "SELF" : "SELF");
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [cancelInfo, setCancelInfo] = useState<string | null>(null);
 
   const d = new Date(`${dateKey}T12:00:00-05:00`);
   const tituloDia = `${DIAS_CORTOS[(d.getDay() + 6) % 7]} ${d.getDate()} de ${MESES_CORTOS[d.getMonth()]}`;
@@ -215,15 +221,22 @@ function DayEditor({ dateKey, barberScope, barberName, isOwner, onClose }: {
     try { deleteTimeBlock(id, isOwner ? "Dueño" : barberName); } catch { /* noop */ }
   }
 
+  /** Cierra/abre el día: por defecto SOLO el barbero cuyo calendario se edita
+   *  (sus compañeros siguen atendiendo); el dueño puede elegir toda la barbería. */
   function toggleDayClosed() {
-    // usa la vía oficial existente (IA/dueño) — mutación directa de blockedDates
-    const { mutateDB, audit } = require("@/lib/store") as typeof import("@/lib/store");
-    mutateDB((d2) => {
-      if (d2.blockedDates?.[dateKey]) delete d2.blockedDates[dateKey];
-      else d2.blockedDates[dateKey] = isOwner ? "Cerrado por el dueño" : "Cerrado por el barbero";
-    });
-    audit("BLOCKED_DATE", dateKey, dayClosed ? "OPEN" : "CLOSE", isOwner ? "Dueño" : barberName, null, null);
-    force((n) => n + 1);
+    setErr(null);
+    setCancelInfo(null);
+    try {
+      const target = isOwner && scope === "ALL" ? "ALL" : barberScope;
+      const wasClosed = target === "ALL" ? shopClosed : !!myClosure;
+      const res = setBarberDayClosed(target, dateKey, !wasClosed, isOwner ? "Dueño" : barberName, isOwner ? "Cerrado por el dueño" : "Cerrado por el barbero");
+      if (res.cancelled.length > 0) {
+        setCancelInfo(`Se cancelaron ${res.cancelled.length} cita(s) de ese día — cada cliente afectado quedó notificado.`);
+      }
+      force((n) => n + 1);
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "No se pudo cambiar el día");
+    }
   }
 
   return (
@@ -234,11 +247,35 @@ function DayEditor({ dateKey, barberScope, barberName, isOwner, onClose }: {
         </DialogHeader>
 
         {/* estado del día */}
-        <div className="flex items-center justify-between rounded-xl bg-cream px-3 py-2 text-sm">
-          <span>{dayClosed ? "🔴 Día cerrado por completo" : "🟢 Día laborable"}</span>
-          <Button size="sm" variant="outline" className="h-8" onClick={toggleDayClosed}>
-            {dayClosed ? <><Sun className="mr-1 h-3.5 w-3.5" /> Abrir día</> : <><CalendarX2 className="mr-1 h-3.5 w-3.5" /> Cerrar día completo</>}
-          </Button>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between rounded-xl bg-cream px-3 py-2 text-sm">
+            <span>
+              {shopClosed ? "🔴 Barbería cerrada (día completo)" : myClosure ? "🔴 Tu día está cerrado" : "🟢 Día laborable"}
+            </span>
+            {shopClosed ? (
+              isOwner ? (
+                <Button size="sm" variant="outline" className="h-8" onClick={toggleDayClosed}>
+                  <><Sun className="mr-1 h-3.5 w-3.5" /> Abrir día</>
+                </Button>
+              ) : <span className="text-[10px] text-ink-soft">solo el dueño puede abrirlo</span>
+            ) : (
+              <Button size="sm" variant="outline" className="h-8" onClick={toggleDayClosed}>
+                {myClosure
+                  ? <><Sun className="mr-1 h-3.5 w-3.5" /> Abrir mi día</>
+                  : <><CalendarX2 className="mr-1 h-3.5 w-3.5" /> {isOwner && scope === "ALL" ? "Cerrar día de TODOS" : "Cerrar mi día completo"}</>}
+              </Button>
+            )}
+          </div>
+          {/* un cierre de barbero NO afecta a los demás: se explica aquí */}
+          {isOwner && scope !== "ALL" ? (
+            <p className="text-[11px] text-ink-soft">
+              Este cierre aplica SOLO a {barberName}: los demás barberos siguen atendiendo ese día con sus agendas normales.
+            </p>
+          ) : null}
+          {cancelInfo ? (
+            <div className="rounded-xl bg-melo/10 px-3 py-2 text-xs text-melo-dark">{cancelInfo}</div>
+          ) : null}
+          {err ? <div className="rounded-lg bg-melo/10 p-2 text-xs text-melo-dark">{err}</div> : null}
         </div>
 
         {/* bloqueos existentes */}

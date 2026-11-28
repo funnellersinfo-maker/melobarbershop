@@ -97,13 +97,43 @@ function unionById<T extends { id: string }>(local: T[], remote: T[]): T[] {
 }
 
 function mergeAvailability(local: DB["availability"], remote: DB["availability"]): DB["availability"] {
-  // por barbero: gana el que tenga más ventanas editadas recientemente no es
-  // rastreable (las ventanas no llevan sello), así que gana la copia con el
-  // último cambio conocido del barbero (ver mergeDB: se usa la revisión).
+  // calendarios INDEPENDIENTES por barbero: gana por barbero la copia cuya
+  // última ventana editada tenga el sello más nuevo (la edición de un barbero
+  // nunca pisa la de otro, ni una copia vieja pisa una edición nueva).
+  // Además: toda ventana guardada sale con sello (las que llegan del servidor
+  // sin sello de instalaciones viejas se normalizan aquí).
+  const stampOfW = (w: Availability) => Date.parse(w.updatedAt ?? "") || 0;
+  const lastStamp = (wins: Availability[]) => wins.reduce((m, w) => Math.max(m, stampOfW(w)), 0);
+  const withStamps = (wins: Availability[], stamp: number): Availability[] =>
+    wins.map((w) => (w.updatedAt ? w : { ...w, updatedAt: new Date(stamp || Date.now()).toISOString() }));
   const out: DB["availability"] = { ...remote };
-  for (const [bid, wins] of Object.entries(local)) {
+  for (const [bid, localWins] of Object.entries(local)) {
     const r = remote[bid];
-    if (!r || r.length === 0) out[bid] = wins;
+    if (!r || r.length === 0) { out[bid] = withStamps(localWins, 0); continue; }
+    // la copia local solo gana si tiene una edición MÁS RECIENTE que la remota
+    if (lastStamp(localWins) > lastStamp(r)) out[bid] = withStamps(localWins, lastStamp(localWins));
+  }
+  // normalizar sellos del lado remoto también (instalaciones viejas)
+  for (const bid of Object.keys(out)) out[bid] = withStamps(out[bid], lastStamp(out[bid]));
+  return out;
+}
+
+function mergeBarberClosures(
+  local: DB["barberClosures"],
+  remote: DB["barberClosures"],
+): DB["barberClosures"] {
+  // cierres de día completo por barbero: unión por (barbero, fecha); en
+  // colisión gana el sello más reciente — cerrar o abrir un día en un
+  // dispositivo nunca lo revierte otro con una copia vieja.
+  const out: DB["barberClosures"] = { ...(remote ?? {}) };
+  for (const [bid, days] of Object.entries(local ?? {})) {
+    for (const [dateKey, closure] of Object.entries(days ?? {})) {
+      const r = remote?.[bid]?.[dateKey];
+      if (!r || (closure.at ?? "") > (r.at ?? "")) {
+        if (!out[bid]) out[bid] = {};
+        out[bid][dateKey] = closure;
+      }
+    }
   }
   return out;
 }
@@ -163,11 +193,15 @@ export function mergeStates(local: MergeSide, remote: MergeSide) {
     const r = remote.db[key] as { id: string }[];
     db[key] = (union ? unionById(l, r) : local.__wins ? l : r) as never;
   }
-  db.availability = local.__wins ? { ...remote.db.availability, ...local.db.availability } : remote.db.availability;
+  // disponibilidad: merge por barbero con sellos (arriba) — ya NO reemplazo por revisión,
+  // así la edición de un barbero nunca es pisada por un cambio de catálogo del dueño
+  db.availability = mergeAvailability(local.db.availability, remote.db.availability);
   db.barberServices = mergeBarberServices(local.db.barberServices, remote.db.barberServices);
   // días cerrados: unión con desempate por quién escribió más reciente (el que
   // tiene cambio local gana su versión; los cierres remotos nunca se pierden)
   db.blockedDates = mergeBlockedDates(local.db.blockedDates ?? {}, remote.db.blockedDates ?? {}, local.__wins);
+  // cierres de día por barbero (calendarios independientes): unión por sello
+  db.barberClosures = mergeBarberClosures(local.db.barberClosures ?? {}, remote.db.barberClosures ?? {});
   const admin = latestAdmin(local.admin, remote.admin);
   return { db, admin };
 }
@@ -228,7 +262,8 @@ async function pull(): Promise<boolean> {
       JSON.stringify(localDb.services) !== JSON.stringify(lastPulledDb.services) ||
       JSON.stringify(localDb.availability) !== JSON.stringify(lastPulledDb.availability) ||
       JSON.stringify(localDb.barberServices) !== JSON.stringify(lastPulledDb.barberServices) ||
-      JSON.stringify(localDb.blockedDates ?? {}) !== JSON.stringify(lastPulledDb.blockedDates ?? {}));
+      JSON.stringify(localDb.blockedDates ?? {}) !== JSON.stringify(lastPulledDb.blockedDates ?? {}) ||
+      JSON.stringify(localDb.barberClosures ?? {}) !== JSON.stringify(lastPulledDb.barberClosures ?? {}));
   const adminChangedLocally =
     !!lastPulledAdmin && JSON.stringify(localAdmin) !== JSON.stringify(lastPulledAdmin);
   const localWinsCatalog = dirty || dbChangedLocally; // hay edición local no publicada aún

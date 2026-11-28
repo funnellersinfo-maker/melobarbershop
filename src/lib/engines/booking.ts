@@ -58,8 +58,8 @@ export function slotsForService(db: DB, serviceId: string, dateKey: string, barb
 
   const candidates =
     barberChoice === "ANY"
-      ? db.barbers.filter((b) => b.active && db.barberServices[`${b.id}:${serviceId}`])
-      : db.barbers.filter((b) => b.id === barberChoice && b.active && db.barberServices[`${b.id}:${serviceId}`]);
+      ? db.barbers.filter((b) => b.active && db.barberServices[`${b.id}:${serviceId}`] && !isBarberDayClosed(db, b.id, dateKey))
+      : db.barbers.filter((b) => b.id === barberChoice && b.active && db.barberServices[`${b.id}:${serviceId}`] && !isBarberDayClosed(db, b.id, dateKey));
   if (candidates.length === 0) return [];
 
   const todayK = todayKey();
@@ -162,6 +162,7 @@ function pickBarberForAny(db: DB, serviceId: string, dateKey: string, startMin: 
   const candidates: Array<{ id: string; count: number; name: string }> = [];
   for (const b of db.barbers) {
     if (!b.active || !db.barberServices[`${b.id}:${serviceId}`]) continue;
+    if (isBarberDayClosed(db, b.id, dateKey)) continue; // calendario independiente: no elegir a un barbero con el día cerrado
     const windows = (db.availability[b.id] ?? []).filter((w) => w.dayOfWeek === dow && w.active);
     const covered = windows.some((w) => startMin >= parseHM(w.startTime) && startMin + durationMin <= parseHM(w.endTime));
     if (!covered) continue;
@@ -197,6 +198,12 @@ export function createAppointment(input: CreateInput): Appointment {
   const barber = db.barbers.find((b) => b.id === barberId && b.active);
   if (!barber) fail("El barbero no existe o está inactivo");
   if (!db.barberServices[`${barberId}:${input.serviceId}`]) fail("El barbero no está autorizado para ofrecer este servicio");
+  // día cerrado POR ESE BARBERO (su calendario es independiente al de los demás)
+  if (isBarberDayClosed(db, barberId, input.dateKey)) {
+    const cierre = db.barberClosures?.[barberId]?.[input.dateKey];
+    if (db.blockedDates?.[input.dateKey]) fail(`Ese día la barbería está cerrada: ${db.blockedDates[input.dateKey]}`);
+    fail(`Ese día ${barber.name} no atiende${cierre ? ` (${cierre.motivo})` : ""}: elige otro barbero u otro día`);
+  }
 
   const dayStart = dayStartUtc(input.dateKey);
   const startTime = new Date(dayStart.getTime() + input.startMin * 60000);
@@ -591,4 +598,82 @@ export function unblockDay(dateKey: string, actorName: string): boolean {
   mutateDB((d) => { if (d.blockedDates) delete d.blockedDates[dateKey]; });
   audit("BOOKING", dateKey, "UNBLOCK_DAY", actorName, { motivo }, null);
   return true;
+}
+
+// ---------- cierres de día completo POR BARBERO (calendarios independientes) ----------
+
+/**
+ * Cierra o abre el día completo PARA UN BARBERO. El cierre vive en
+ * barberClosures[barberId][dateKey] con sello: los demás barberos siguen
+ * atendiendo ese día y su agenda no cambia en nada. Cancela las citas activas
+ * QUE ESE BARBERO tenía ese día, avisando a cada cliente y al barbero.
+ * barbero === "ALL" usa el cierre global de toda la barbería (blockedDates).
+ */
+export function setBarberDayClosed(
+  barberId: string,
+  dateKey: string,
+  closed: boolean,
+  actorName: string,
+  motivo?: string,
+): { cancelled: Array<{ code: string; clientName: string; time: string }> } {
+  const db = getDB();
+  const now = new Date().toISOString();
+  const cancelled: Array<{ code: string; clientName: string; time: string }> = [];
+
+  if (barberId === "ALL") {
+    // cierre de toda la barbería: vía existente (cancela citas de todos)
+    if (closed) {
+      const res = blockDay(dateKey, motivo?.trim() || "Cerrado", actorName);
+      return { cancelled: res.cancelled.map((c) => ({ code: c.code, clientName: c.clientName, time: c.time })) };
+    }
+    unblockDay(dateKey, actorName);
+    return { cancelled: [] };
+  }
+
+  const barber = db.barbers.find((b) => b.id === barberId);
+  if (!barber) fail("Barbero no encontrado");
+
+  const dayStart = dayStartUtc(dateKey);
+  const dayEnd = new Date(dayStart.getTime() + 24 * 3600 * 1000);
+  const motivoFinal = (motivo?.trim() || "Cerrado por el barbero").slice(0, 80);
+
+  // cancelar las citas activas de ESE barbero ese día (los demás no se tocan)
+  if (closed) {
+    const activas = db.appointments.filter(
+      (a) => a.barberId === barberId && BLOCKING_STATUSES.includes(a.status) &&
+        a.startTime < dayEnd.toISOString() && a.endTime > dayStart.toISOString()
+    );
+    for (const a of activas) {
+      const before = { ...a };
+      mutateDB((d) => {
+        const x = d.appointments.find((y) => y.id === a.id);
+        if (x) { x.status = "CANCELLED"; x.cancelReason = `Día cerrado del barbero: ${motivoFinal}`; }
+      });
+      audit("APPOINTMENT", a.id, "STATUS_CANCELLED", actorName, before, { ...a, status: "CANCELLED", cancelReason: `Día cerrado del barbero: ${motivoFinal}` });
+      cancelled.push({ code: a.code, clientName: a.clientName, time: hm(minutesInBogota(new Date(a.startTime))) });
+      pushNotification(barberId, "appointment.cancelled", "❌ Cita cancelada (día cerrado)", `${a.code} · ${a.clientName} · ${motivoFinal}`);
+      if (a.clientId) {
+        pushNotification(`CLIENT:${a.clientId}`, "appointment.cancelled", "❌ Tu cita fue cancelada", `Tu cita ${a.code} del ${dateKey} fue cancelada: ${barber.name} cerró su día (${motivoFinal}). Reserva de nuevo otra hora.`);
+      }
+    }
+  }
+
+  const ok = mutateDB((d) => {
+    if (!d.barberClosures) d.barberClosures = {};
+    if (closed) {
+      if (!d.barberClosures[barberId]) d.barberClosures[barberId] = {};
+      d.barberClosures[barberId][dateKey] = { motivo: motivoFinal, at: now };
+    } else if (d.barberClosures[barberId]) {
+      delete d.barberClosures[barberId][dateKey];
+    }
+  });
+  if (!ok.saved) fail("No se pudo guardar el cambio (almacenamiento lleno)");
+  audit(closed ? "BOOKING" : "BOOKING", `${barberId}:${dateKey}`, closed ? "BARBER_CLOSE_DAY" : "BARBER_OPEN_DAY", actorName, null, { motivo: motivoFinal });
+  return { cancelled };
+}
+
+/** ¿Ese barbero tiene cerrado ese día (cierre propio o cierre de toda la barbería)? */
+export function isBarberDayClosed(db: DB, barberId: string, dateKey: string): boolean {
+  if (db.blockedDates?.[dateKey]) return true; // cierre global de la barbería
+  return !!db.barberClosures?.[barberId]?.[dateKey];
 }

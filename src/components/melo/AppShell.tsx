@@ -2,7 +2,7 @@
 // Shell del panel por rol (propietario / barbero) con campana y permisos.
 import { useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
-import { getDB, getSession, setSession, getAdminData, isOwnerPremium, ownerAutoXP, type SessionUser } from "@/lib/store";
+import { getDB, getSession, setSession, getAdminData, isOwnerPremium, ownerAutoXP, mutateDB, type SessionUser } from "@/lib/store";
 import { BrandLockup, PoleStripe, Logo } from "@/components/melo/ui";
 import { AiAssistant } from "@/components/melo/AiAssistant";
 import { LEVELS, barberLevel } from "@/components/melo/Dashboards";
@@ -97,7 +97,6 @@ export function AppShell({
   const current = visible.find((i) => i.id === view) ?? visible[0];
 
   function markAllRead() {
-    const { mutateDB } = require("@/lib/store") as typeof import("@/lib/store");
     mutateDB((d) => {
       for (const n of d.notifications) if (n.userId === myId) n.read = true;
     });

@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
 import { cop } from "@/lib/money";
 import { fmtDateMedium, partsInBogota, MESES_CORTOS } from "@/lib/time";
 import {
-  setClientBlocked, deleteClientAccount,
+  setClientBlocked, deleteClientAccount, setMembershipStatus,
 } from "@/lib/engines/clients";
 import {
   Users, Gift, Crown, ShoppingBag, Megaphone, Plus, Trash2, Eye, EyeOff, Star,
@@ -456,23 +456,11 @@ export function MembershipsView() {
                       <td className="p-3">
                         <div className="flex gap-1.5">
                           {m.status !== "ACTIVE" ? (
-                            <Button size="sm" variant="outline" className="h-7 border-good/40 text-good text-xs" onClick={() => {
-                              // eslint-disable-next-line @typescript-eslint/no-require-imports
-                              const { setMembershipStatus } = require("@/lib/engines/clients") as typeof import("@/lib/engines/clients");
-                              setMembershipStatus(m.id, "ACTIVE");
-                            }}>Reactivar</Button>
+                            <Button size="sm" variant="outline" className="h-7 border-good/40 text-good text-xs" onClick={() => setMembershipStatus(m.id, "ACTIVE")}>Reactivar</Button>
                           ) : (
-                            <Button size="sm" variant="outline" className="h-7 border-ink/20 text-xs" onClick={() => {
-                              // eslint-disable-next-line @typescript-eslint/no-require-imports
-                              const { setMembershipStatus } = require("@/lib/engines/clients") as typeof import("@/lib/engines/clients");
-                              setMembershipStatus(m.id, "PAUSED");
-                            }}>Pausar</Button>
+                            <Button size="sm" variant="outline" className="h-7 border-ink/20 text-xs" onClick={() => setMembershipStatus(m.id, "PAUSED")}>Pausar</Button>
                           )}
-                          <Button size="sm" variant="outline" className="h-7 border-melo/40 text-melo-dark text-xs" onClick={() => {
-                            // eslint-disable-next-line @typescript-eslint/no-require-imports
-                            const { setMembershipStatus } = require("@/lib/engines/clients") as typeof import("@/lib/engines/clients");
-                            setMembershipStatus(m.id, "CANCELLED");
-                          }}>Cancelar</Button>
+                          <Button size="sm" variant="outline" className="h-7 border-melo/40 text-melo-dark text-xs" onClick={() => setMembershipStatus(m.id, "CANCELLED")}>Cancelar</Button>
                         </div>
                       </td>
                     </tr>

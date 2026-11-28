@@ -8,7 +8,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  getDB, getAdminData, mutateDB, type SessionUser, type Barber, type Service, type Client,
+  getDB, getAdminData, mutateDB, effectiveFooterHours, type SessionUser, type Barber, type Service, type Client,
 } from "@/lib/store";
 import { useMeloDB, Logo } from "@/components/melo/ui";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ import {
   clientHistory, loyaltyProgress, redeemReward, activeMembership,
   subscribeMembership, customPackagePrice, deleteClientAccount,
 } from "@/lib/engines/clients";
+import { slotsForService, createAppointment } from "@/lib/engines/booking";
 import {
   Sparkles, CalendarDays, History as HistoryIcon, Gift, ShoppingBag, Star, X,
   CheckCircle2, ChevronLeft, ChevronRight, Sun, Moon, LogOut, Bell,
@@ -379,7 +380,6 @@ function PromosHome({ client, onGo, dark }: { client: Client; onGo: (t: ClientTa
 
 /** Horario derivado: mismo cálculo del store, reutilizable en el cliente. */
 function derivedFooterHoursClient(): string[] {
-  const { effectiveFooterHours } = require("@/lib/store") as typeof import("@/lib/store");
   return effectiveFooterHours();
 }
 
@@ -421,8 +421,6 @@ function ClientBooking({ client, dark }: { client: Client; dark: boolean }) {
 
   const slots = useMemo<Array<{ time: string; startMin: number; barbers: string[] }>>(() => {
     if (!serviceId) return [];
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { slotsForService } = require("@/lib/engines/booking") as typeof import("@/lib/engines/booking");
     return slotsForService(getDB(), serviceId, date, barberChoice);
   }, [serviceId, date, barberChoice, tick]);
 
@@ -451,8 +449,6 @@ function ClientBooking({ client, dark }: { client: Client; dark: boolean }) {
 
   function confirm() {
     if (!serviceId || !time) return;
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { createAppointment } = require("@/lib/engines/booking") as typeof import("@/lib/engines/booking");
     try {
       const svc = db.services.find((s) => s.id === serviceId)!;
       const appt = createAppointment({

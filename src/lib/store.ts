@@ -38,7 +38,7 @@ export type Service = {
   sortOrder: number;
 };
 
-export type Availability = { dayOfWeek: number; startTime: string; endTime: string; active: boolean };
+export type Availability = { dayOfWeek: number; startTime: string; endTime: string; active: boolean; updatedAt?: string };
 
 export type AppointmentStatus = "RESERVED" | "CONFIRMED" | "IN_ATTENTION" | "COMPLETED" | "CANCELLED" | "NO_SHOW";
 
@@ -365,6 +365,9 @@ export type DB = {
   comments: Comment[];
   /** Días completamente cerrados para toda la barbería: "2026-11-24" -> motivo (fumigación, vacaciones…) */
   blockedDates: Record<string, string>;
+  /** Cierres de día COMPLETO POR BARBERO (3 calendarios independientes): barberId -> dateKey -> {motivo, at}.
+   *  Si un barbero cierra su día, los demás barberos siguen atendiendo ese día. */
+  barberClosures: Record<string, Record<string, { motivo: string; at: string }>>;
   /** Bloqueos de horas en fechas concretas (2.0): "2026-12-03 14:00-16:30 para Ronald". */
   timeBlocks: TimeBlock[];
   // ---- 2.0 ----
@@ -494,6 +497,7 @@ export function seedDB(): DB {
     posts: [],
     comments: [],
     blockedDates: {},
+    barberClosures: {}, // cierres de día completo por barbero (calendarios independientes)
     // ---- 2.0 ----
     clients: [],
     rewards: [
@@ -815,7 +819,7 @@ export function getDB(): DB {
       writeJSONQuiet(DB_KEY, memDb); // persistir de inmediato (sin eco de sincronización)
     } else {
       // instalaciones con esquema v2 anterior a blockedDates: rellenar campos nuevos
-      memDb = { ...stored, blockedDates: stored.blockedDates ?? {} };
+      memDb = { ...stored, blockedDates: stored.blockedDates ?? {}, barberClosures: stored.barberClosures ?? {} };
     }
     // ---- migración 2.0 en vivo: colecciones nuevas vacías (nunca rompe datos existentes)
     if (!memDb.clients) memDb = { ...memDb, clients: [] };
@@ -826,6 +830,16 @@ export function getDB(): DB {
     if (!memDb.products) memDb = { ...memDb, products: [] };
     if (!memDb.campaigns) memDb = { ...memDb, campaigns: [] };
     if (!memDb.timeBlocks) memDb = { ...memDb, timeBlocks: [] };
+    if (!memDb.barberClosures) memDb = { ...memDb, barberClosures: {} };
+    // ventanas sin sello (instalaciones viejas): sello neutro para que el merge
+    // por updatedAt las trate como base y no pisen ediciones nuevas de otros
+    if (memDb.availability) {
+      for (const wid of Object.keys(memDb.availability)) {
+        for (const w of memDb.availability[wid]) {
+          if (!w.updatedAt) w.updatedAt = "";
+        }
+      }
+    }
     // recompensas por defecto (5ª visita / 10ª visita) solo la primera vez
     if (memDb.rewards.length === 0 && memDb.services.length > 0) {
       memDb = {
