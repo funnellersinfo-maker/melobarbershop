@@ -238,6 +238,9 @@ export type Client = {
   theme: "light" | "dark" | "system";
   registeredByBarberId: string | null; // conversión: qué barbero lo registró (QR plataforma)
   notes: string; // notas internas del dueño (CRM)
+  blocked?: boolean; // 2.0: el dueño bloqueó la cuenta (no puede entrar a la app ni reservar)
+  blockedAt?: string | null; // momento del bloqueo (mostrar en CRM)
+  deletedAt?: string | null; // tombstone: cuenta eliminada (por el dueño o por el propio cliente) — el registro NO se borra físicamente para que sincronice entre dispositivos
   updatedAt?: string; // sello de la última mutación (para sincronizar con otros dispositivos)
 };
 

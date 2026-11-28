@@ -19,7 +19,7 @@ import { dateKeyInBogota, partsInBogota, DIAS_CORTOS, MESES_CORTOS } from "@/lib
 import {
   loginWithPhone, completeProfile, currentClient, markRegisteredBy,
   clientHistory, loyaltyProgress, redeemReward, activeMembership,
-  subscribeMembership, customPackagePrice,
+  subscribeMembership, customPackagePrice, deleteClientAccount,
 } from "@/lib/engines/clients";
 import {
   Sparkles, CalendarDays, History as HistoryIcon, Gift, ShoppingBag, Star, X,
@@ -51,6 +51,14 @@ function AuthScreen({ onAuthed }: { onAuthed: () => void }) {
     setBusy(true);
     const r = loginWithPhone(phone);
     setBusy(false);
+    if (r.reason === "BLOCKED") {
+      setErr("Tu cuenta está bloqueada por la barbería. Escríbenos por WhatsApp para resolverlo.");
+      return;
+    }
+    if (r.reason === "DELETED") {
+      setErr("Esta cuenta fue eliminada. Vuelve a registrarte con tu celular: será una cuenta nueva.");
+      return;
+    }
     if (!r.ok) { setErr("Escribe un celular válido, por ejemplo 300 123 4567."); return; }
     onAuthed();
   }
@@ -239,7 +247,7 @@ export function ClientApp({ onExit }: { onExit: () => void }) {
         {tab === "promos" ? <PromosHome client={client} onGo={setTab} dark={dark} /> : null}
         {tab === "booking" ? <ClientBooking client={client} dark={dark} /> : null}
         {tab === "history" ? <ClientHistory client={client} dark={dark} /> : null}
-        {tab === "rewards" ? <ClientRewards client={client} dark={dark} onGo={setTab} /> : null}
+        {tab === "rewards" ? <ClientRewards client={client} dark={dark} onGo={setTab} onExit={onExit} /> : null}
         {tab === "shop" ? <ClientShop client={client} dark={dark} onGo={setTab} /> : null}
       </main>
     </div>
@@ -730,11 +738,14 @@ function ClientHistory({ client, dark }: { client: Client; dark: boolean }) {
 }
 
 // ============================================================ D. BENEFICIOS Y RECOMPENSAS
-function ClientRewards({ client, onGo, dark }: { client: Client; onGo: (t: ClientTab) => void; dark: boolean }) {
+function ClientRewards({ client, onGo, dark, onExit }: { client: Client; onGo: (t: ClientTab) => void; dark: boolean; onExit: () => void }) {
   const db = getDB();
   const loyalty = loyaltyProgress(client.id);
   const membership = activeMembership(client.id);
   const [redeemed, setRedeemed] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deletePhone, setDeletePhone] = useState("");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const card = dark ? "border-brass/20 bg-white/5" : "border-ink/10 bg-white";
   if (!loyalty) return null;
 
@@ -858,6 +869,60 @@ function ClientRewards({ client, onGo, dark }: { client: Client; onGo: (t: Clien
           <ChevronRight className="h-4 w-4 opacity-40" />
         </button>
       )}
+
+      {/* ===== mi cuenta: eliminar ===== */}
+      <div className={cn("mt-6 rounded-2xl border p-4", dark ? "border-red-400/20 bg-red-500/5" : "border-red-200 bg-red-50/50")}>
+        <div className="text-[10px] font-semibold uppercase tracking-wider opacity-60">Mi cuenta</div>
+        <div className="mt-1 text-[11px] opacity-70">
+          Celular {client.phone} · {client.visitsCount} visitas
+        </div>
+        {!confirmDelete ? (
+          <button
+            onClick={() => { setConfirmDelete(true); setDeletePhone(""); setDeleteError(null); }}
+            className="mt-3 w-full rounded-xl border border-red-300/60 py-2.5 text-xs font-semibold text-red-600 transition active:scale-[0.98] dark:text-red-400"
+          >
+            Eliminar mi cuenta
+          </button>
+        ) : (
+          <div className="mt-3 space-y-2">
+            <p className="text-[11px] leading-relaxed opacity-80">
+              Esto cancela tus citas futuras, cierra tu membresía y borra tus recompensas pendientes.
+              Tu celular queda libre: si vuelves, te registras como cuenta nueva. <b>No hay forma de deshacerlo.</b>
+            </p>
+            <Input
+              value={deletePhone}
+              onChange={(e) => { setDeletePhone(e.target.value); setDeleteError(null); }}
+              placeholder={`Escribe ${client.phone} para confirmar`}
+              className="text-xs"
+            />
+            {deleteError ? <p className="text-[11px] font-medium text-red-600">{deleteError}</p> : null}
+            <div className="flex gap-2">
+              <button
+                onClick={() => { setConfirmDelete(false); setDeleteError(null); }}
+                className="flex-1 rounded-xl border py-2.5 text-xs font-medium opacity-70 transition active:scale-[0.98]"
+              >
+                Conservar mi cuenta
+              </button>
+              <button
+                onClick={() => {
+                  // últimos 10 dígitos: el cliente escribe su celular local (316…)
+                  const digits = (s: string) => s.replace(/\D/g, "").slice(-10);
+                  if (digits(deletePhone) !== digits(client.phone)) {
+                    setDeleteError("El celular no coincide. Escríbelo tal cual para confirmar.");
+                    return;
+                  }
+                  const res = deleteClientAccount(client.id, "App cliente");
+                  if (!res.ok) { setDeleteError(res.reason ?? "No se pudo eliminar la cuenta."); return; }
+                  onExit(); // logout + volver al portal: la sesión ya no existe
+                }}
+                className="flex-1 rounded-xl bg-red-600 py-2.5 text-xs font-bold text-white transition active:scale-[0.98]"
+              >
+                Eliminar definitivo
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

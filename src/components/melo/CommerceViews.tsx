@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  getDB, mutateDB, audit, cuid, getAdminData, effectiveFooterHours,
+  getDB, mutateDB, audit, cuid, getAdminData, effectiveFooterHours, getSession,
   type Client, type Reward, type MembershipPlan, type Product, type Promo, type Campaign,
 } from "@/lib/store";
 import { useMeloDB, SectionTitle, EmptyState, Chip } from "@/components/melo/ui";
@@ -21,8 +21,12 @@ import { cn } from "@/lib/utils";
 import { cop } from "@/lib/money";
 import { fmtDateMedium, partsInBogota, MESES_CORTOS } from "@/lib/time";
 import {
+  setClientBlocked, deleteClientAccount,
+} from "@/lib/engines/clients";
+import {
   Users, Gift, Crown, ShoppingBag, Megaphone, Plus, Trash2, Eye, EyeOff, Star,
   Phone, TrendingUp, Package, Image as ImageIcon, Video, Send, X, Pencil,
+  Ban, Unlock, ShieldAlert, ShieldCheck,
 } from "lucide-react";
 
 function useTick() {
@@ -39,9 +43,17 @@ function useTick() {
 export function CrmView() {
   const tick = useTick();
   const db = getDB();
-  const clients = [...db.clients].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  // cuentas vivas vs eliminadas (tombstone): las eliminadas se listan aparte
+  const alive = db.clients.filter((c) => !c.deletedAt);
+  const deleted = db.clients.filter((c) => c.deletedAt);
+  const clients = [...alive].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const members = db.memberships.filter((m) => m.status === "ACTIVE");
   const [q, setQ] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState<Client | null>(null);
+  const [deletePhone, setDeletePhone] = useState("");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteDone, setDeleteDone] = useState<{ cancelled: number; memberships: number } | null>(null);
+  const actorName = getSession()?.name ?? "Panel";
 
   const filtered = clients.filter((c) => {
     if (!q.trim()) return true;
@@ -49,14 +61,50 @@ export function CrmView() {
     return c.firstName.toLowerCase().includes(t) || c.lastName.toLowerCase().includes(t) || c.phone.includes(q);
   });
 
+  function toggleBlocked(c: Client) {
+    setClientBlocked(c.id, !c.blocked, actorName);
+  }
+
+  function confirmDeletion() {
+    if (!confirmDelete) return;
+    // comparación de dígitos significativos: la cuenta guarda E.164 (+57…) pero
+    // el dueño escribe el celular local (316…): valen los últimos 10 dígitos
+    const digits = (s: string) => s.replace(/\D/g, "").slice(-10);
+    if (digits(deletePhone) !== digits(confirmDelete.phone)) {
+      setDeleteError("El celular no coincide con la cuenta. Revísalo para confirmar.");
+      return;
+    }
+    const res = deleteClientAccount(confirmDelete.id, actorName);
+    if (!res.ok) {
+      setDeleteError(res.reason ?? "No se pudo eliminar la cuenta.");
+      return;
+    }
+    setConfirmDelete(null);
+    setDeletePhone("");
+    setDeleteError(null);
+    setDeleteDone({ cancelled: res.cancelledAppointments, memberships: res.closedMemberships });
+  }
+
   return (
     <div>
-      <SectionTitle title="Clientes (CRM)" sub="Todos los clientes de la app: visitas, recompensas, membresía y quién lo registró." />
+      <SectionTitle title="Clientes (CRM)" sub="Todos los clientes de la app: visitas, recompensas, membresía y quién lo registró. Bloquea o elimina cuentas cuando lo necesites." />
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre o celular…" className="max-w-xs" />
         <Chip className="border-brass/40 text-brass-dark"><Users className="h-3.5 w-3.5" /> {clients.length} clientes</Chip>
         <Chip className="border-melo/40 text-melo-dark"><Crown className="h-3.5 w-3.5" /> {members.length} socios activos</Chip>
+        {clients.some((c) => c.blocked) ? <Chip className="border-red-300 text-red-700"><Ban className="h-3.5 w-3.5" /> {clients.filter((c) => c.blocked).length} bloqueados</Chip> : null}
+        {deleted.length > 0 ? <Chip className="border-ink/15 text-ink-soft"><Trash2 className="h-3.5 w-3.5" /> {deleted.length} eliminados</Chip> : null}
       </div>
+
+      {deleteDone ? (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <span>
+            Cuenta eliminada. {deleteDone.cancelled} cita(s) activa(s) cancelada(s)
+            {deleteDone.memberships > 0 ? ` y ${deleteDone.memberships} membresía(s) cerrada(s)` : ""}. El celular quedó libre para un re-registro futuro.
+          </span>
+          <button onClick={() => setDeleteDone(null)} className="rounded-full p-1 hover:bg-amber-100" aria-label="Cerrar aviso"><X className="h-4 w-4" /></button>
+        </div>
+      ) : null}
 
       {filtered.length === 0 ? (
         <EmptyState title="Sin clientes todavía" sub="Cuando alguien escanee el QR de la plataforma y se registre, aparecerá aquí." />
@@ -72,6 +120,7 @@ export function CrmView() {
                 <th className="p-3 font-semibold">Membresía</th>
                 <th className="p-3 font-semibold">Registró</th>
                 <th className="p-3 font-semibold">Desde</th>
+                <th className="p-3 font-semibold text-right">Cuenta</th>
               </tr>
             </thead>
             <tbody>
@@ -79,14 +128,38 @@ export function CrmView() {
                 const m = db.memberships.find((x) => x.clientId === c.id && x.status === "ACTIVE");
                 const barber = c.registeredByBarberId ? db.barbers.find((b) => b.id === c.registeredByBarberId) : null;
                 return (
-                  <tr key={c.id} className="border-b border-ink/5 last:border-0">
-                    <td className="p-3 font-medium">{c.firstName || "(sin nombre)"} {c.lastName}</td>
+                  <tr key={c.id} className={cn("border-b border-ink/5 last:border-0", c.blocked && "bg-red-50/60")}>
+                    <td className="p-3 font-medium">
+                      {c.firstName || "(sin nombre)"} {c.lastName}
+                      {c.blocked ? <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-red-700"><Ban className="h-3 w-3" /> Bloqueado</span> : null}
+                    </td>
                     <td className="p-3"><a href={`tel:${c.phone}`} className="inline-flex items-center gap-1 text-brass-dark hover:underline"><Phone className="h-3 w-3" /> {c.phone}</a></td>
                     <td className="p-3 font-display font-bold">{c.visitsCount}</td>
                     <td className="p-3">{c.rewardsAvailable.filter((r) => !r.usedAt).length} sin usar</td>
                     <td className="p-3">{m ? <Chip className="border-brass/40 text-brass-dark"><Crown className="h-3 w-3" /> {m.planName}</Chip> : <span className="text-ink/40">—</span>}</td>
                     <td className="p-3 text-xs text-ink-soft">{barber?.name ?? (c.registeredByBarberId ? "—" : "solo")}</td>
                     <td className="p-3 text-xs text-ink-soft">{fmtDateMedium(new Date(c.createdAt))}</td>
+                    <td className="p-3">
+                      <div className="flex items-center justify-end gap-1">
+                        <button
+                          onClick={() => toggleBlocked(c)}
+                          title={c.blocked ? "Desbloquear: el cliente vuelve a poder entrar a la app y reservar" : "Bloquear: el cliente no podrá entrar a la app ni reservar (su historial queda intacto)"}
+                          className={cn(
+                            "rounded-lg p-2 transition",
+                            c.blocked ? "text-emerald-700 hover:bg-emerald-100" : "text-ink/50 hover:bg-red-50 hover:text-red-600",
+                          )}
+                        >
+                          {c.blocked ? <Unlock className="h-4 w-4" /> : <Ban className="h-4 w-4" />}
+                        </button>
+                        <button
+                          onClick={() => { setConfirmDelete(c); setDeletePhone(""); setDeleteError(null); }}
+                          title="Eliminar cuenta: cancela sus citas futuras, cierra membresías y libera su celular"
+                          className="rounded-lg p-2 text-ink/50 transition hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 );
               })}
@@ -94,6 +167,28 @@ export function CrmView() {
           </table>
         </div>
       )}
+
+      {deleted.length > 0 ? (
+        <div className="mt-5">
+          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-soft">
+            <Trash2 className="h-3.5 w-3.5" /> Cuentas eliminadas ({deleted.length}) — conservadas por trazabilidad
+          </div>
+          <div className="overflow-x-auto rounded-2xl border border-ink/10 bg-ivory/60">
+            <table className="w-full text-sm">
+              <tbody>
+                {deleted.map((c) => (
+                  <tr key={c.id} className="border-b border-ink/5 last:border-0 text-ink-soft">
+                    <td className="p-3 text-xs">Eliminada el {fmtDateMedium(new Date(c.deletedAt!))}</td>
+                    <td className="p-3 text-xs">Visitas históricas: {c.visitsCount}</td>
+                    <td className="p-3 text-xs">Celular liberado para re-registro</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
       <p className="mt-3 text-xs text-ink-soft">
         Conversiones por barbero: {(() => {
           const byBarber: Record<string, number> = {};
@@ -102,6 +197,31 @@ export function CrmView() {
           return entries.length ? entries.join(" · ") : "aún sin registros por QR de barbero";
         })()}
       </p>
+
+      {confirmDelete ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+            <div className="mb-3 flex items-center gap-2 text-red-700"><ShieldAlert className="h-5 w-5" /> <span className="font-display font-bold">Eliminar cuenta de cliente</span></div>
+            <p className="text-sm text-ink-soft">
+              Se eliminará la cuenta de <b>{confirmDelete.firstName || "(sin nombre)"} {confirmDelete.lastName}</b> ({confirmDelete.phone}).
+              Esta acción <b>cancela sus citas futuras</b>, cierra sus membresías activas y <b>borra sus recompensas pendientes</b>.
+              Su historial de servicios completados se conserva por trazabilidad (dinero y comisiones no se tocan).
+              El celular queda libre: si vuelve, se registra como cuenta nueva y limpia.
+            </p>
+            <div className="mt-4">
+              <Label className="text-xs">Escribe el celular <b>{confirmDelete.phone}</b> para confirmar</Label>
+              <Input value={deletePhone} onChange={(e) => { setDeletePhone(e.target.value); setDeleteError(null); }} placeholder="300 123 4567" className="mt-1" />
+            </div>
+            {deleteError ? <p className="mt-2 text-xs font-medium text-red-700">{deleteError}</p> : null}
+            <div className="mt-5 flex justify-end gap-2">
+              <Button variant="outline" onClick={() => { setConfirmDelete(null); setDeleteError(null); }}>Cancelar</Button>
+              <Button className="bg-red-600 text-white hover:bg-red-700" onClick={confirmDeletion}>
+                <Trash2 className="mr-1 h-4 w-4" /> Eliminar definitivamente
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -7,7 +7,7 @@
 // compartida.
 
 import {
-  getDB, mutateDB, getSession, setSession, cuid, getAdminData,
+  getDB, mutateDB, getSession, setSession, cuid, getAdminData, audit, pushNotification,
   type Client, type Reward, type Membership, type MembershipPlan, type Service,
 } from "@/lib/store";
 
@@ -21,12 +21,23 @@ export function normalizePhone(input: string): string | null {
 }
 
 /** Login/registro con el número: entra directo; si no existe, se crea la cuenta (nombre después). */
-export function loginWithPhone(phoneRaw: string): { ok: boolean; client: Client | null; isNew: boolean } {
+export function loginWithPhone(phoneRaw: string): { ok: boolean; client: Client | null; isNew: boolean; reason?: "BLOCKED" | "DELETED" } {
   const phone = normalizePhone(phoneRaw);
   if (!phone) return { ok: false, client: null, isNew: false };
   const db = getDB();
   const existing = db.clients.find((c) => c.phone === phone);
   if (existing) {
+    // cuenta eliminada (por el dueño o por el propio cliente): el teléfono
+    // queda liberado — tratar como registro nuevo, sin revivir la cuenta vieja
+    if (existing.deletedAt) {
+      // limpiar sesión por si el cliente eliminó su cuenta desde su app
+      setSession(null);
+      return { ok: false, client: null, isNew: false, reason: "DELETED" };
+    }
+    // cuenta bloqueada por el dueño: no entra ni reserva
+    if (existing.blocked) {
+      return { ok: false, client: null, isNew: false, reason: "BLOCKED" };
+    }
     mutateDB((d) => {
       const c = d.clients.find((x) => x.id === existing.id);
       if (c) {
@@ -131,7 +142,11 @@ export function registerCompletedVisit(appointmentId: string): Reward[] {
 export function currentClient(): Client | null {
   const s = getSession();
   if (!s || s.role !== "CLIENT") return null;
-  return getDB().clients.find((c) => c.id === s.id) ?? null;
+  const c = getDB().clients.find((x) => x.id === s.id);
+  // cuenta eliminada o bloqueada (por el propio cliente o por el dueño desde
+  // otro dispositivo): ya no hay sesión válida — la app lo manda al login
+  if (!c || c.deletedAt || c.blocked) return null;
+  return c;
 }
 
 /** Historial de visitas del cliente (citas completadas). */
@@ -294,4 +309,94 @@ export function customPackagePrice(
   const discountPct = Math.min(rules.maxDiscountPct, Math.max(0, (distinct - 1) * rules.discountPerExtra));
   const discounted = Math.max(rules.minPrice, Math.round(total * (1 - discountPct / 100)));
   return { total: discounted, discountPct, breakdown };
+}
+
+// ---------------- BLOQUEO / ELIMINACIÓN DE CUENTAS ----------------
+
+/** El dueño bloquea o desbloquea la cuenta de un cliente desde el CRM.
+ *  Bloquear no borra nada: el cliente deja de poder entrar a la app (y por
+ *  tanto de reservar) pero su historial, visitas y recompensas quedan
+ *  intactos. Desbloquear restaura el acceso tal como estaba. */
+export function setClientBlocked(clientId: string, blocked: boolean, actorName: string): boolean {
+  const db = getDB();
+  const c = db.clients.find((x) => x.id === clientId);
+  if (!c) return false;
+  const before = { ...c };
+  const now = new Date().toISOString();
+  const ok = mutateDB((d) => {
+    const t = d.clients.find((x) => x.id === clientId);
+    if (!t) return;
+    t.blocked = blocked;
+    t.blockedAt = blocked ? now : null;
+    t.updatedAt = now; // sello para sincronizar con otros dispositivos
+  });
+  if (!ok.saved) return false;
+  audit("CLIENT", clientId, blocked ? "BLOCK" : "UNBLOCK", actorName, before, getDB().clients.find((x) => x.id === clientId));
+  return true;
+}
+
+export type DeleteAccountResult = {
+  ok: boolean;
+  cancelledAppointments: number; // citas activas canceladas al eliminar la cuenta
+  closedMemberships: number; // membresías activas cerradas
+  reason?: string; // cuando ok=false: por qué no se pudo
+};
+
+/** Elimina la cuenta de un cliente: la borra el dueño desde el CRM o el
+ *  propio cliente desde su app (por eso el actor va como parámetro).
+ *
+ *  No se borra físicamente el registro: se marca con deletedAt (tombstone)
+ *  para que la eliminación sincronice a todos los dispositivos — si se
+ *  quitara de la lista, la unión por id del sync lo "reviviría" desde un
+ *  dispositivo que aún tuviera su copia. Su historial de citas completadas
+ *  se conserva (dinero y comisiones no se tocan); las citas FUTURAS se
+ *  cancelan y las membresías activas se cierran. Su teléfono queda libre
+ *  para re-registrarse cuando quiera (cuenta nueva, limpia). */
+export function deleteClientAccount(clientId: string, actorName: string): DeleteAccountResult {
+  const db = getDB();
+  const c = db.clients.find((x) => x.id === clientId);
+  if (!c || c.deletedAt) return { ok: false, cancelledAppointments: 0, closedMemberships: 0, reason: "La cuenta no existe o ya fue eliminada" };
+  const before = { ...c };
+  const now = new Date().toISOString();
+  // citas activas (reservadas/confirmadas/en atención) que se cancelan con la cuenta
+  const active = db.appointments.filter(
+    (a) => a.clientId === clientId && (a.status === "RESERVED" || a.status === "CONFIRMED" || a.status === "IN_ATTENTION"),
+  );
+  let cancelledAppointments = 0;
+  let closedMemberships = 0;
+  const ok = mutateDB((d) => {
+    const t = d.clients.find((x) => x.id === clientId);
+    if (!t) return;
+    // 1. cancelar citas activas (motivo visible en la agenda)
+    for (const a of d.appointments) {
+      if (a.clientId === clientId && (a.status === "RESERVED" || a.status === "CONFIRMED" || a.status === "IN_ATTENTION")) {
+        a.status = "CANCELLED";
+        a.cancelReason = "Cuenta eliminada";
+        a.updatedAt = now;
+        cancelledAppointments += 1;
+      }
+    }
+    // 2. cerrar membresías activas (sin cobrar meses futuros)
+    for (const m of d.memberships) {
+      if (m.clientId === clientId && m.status === "ACTIVE") {
+        m.status = "CANCELLED";
+        closedMemberships += 1;
+      }
+    }
+    // 3. tombstone de la cuenta: anonimiza el contacto, conserva la trazabilidad
+    t.deletedAt = now;
+    t.updatedAt = now;
+    t.blocked = false; // bloqueo sin efecto sobre una cuenta eliminada
+    t.blockedAt = null;
+    t.firstName = "";
+    t.lastName = "";
+    t.phone = `deleted:${t.id}`; // libera el teléfono real para un re-registro limpio
+    t.pinHash = null;
+    t.notes = "";
+    t.rewardsAvailable = [];
+    t.notifPrefs = { push: false, promos: false, email: false };
+  });
+  if (!ok.saved) return { ok: false, cancelledAppointments: 0, closedMemberships: 0, reason: "No se pudo guardar el cambio" };
+  audit("CLIENT", clientId, "DELETE_ACCOUNT", actorName, before, getDB().clients.find((x) => x.id === clientId));
+  return { ok: true, cancelledAppointments, closedMemberships };
 }
