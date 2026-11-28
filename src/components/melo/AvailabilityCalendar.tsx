@@ -72,7 +72,7 @@ export function AvailabilityCalendarView({ user }: { user: SessionUser }) {
     const closed = !!db.blockedDates?.[key]; // cierre de TODA la barbería (solo el dueño)
     const myClosure = isBarberDayClosed(db, barberScope, key); // cierre propio de este barbero
     const blocks = (db.timeBlocks ?? []).filter(
-      (tb) => tb.dateKey === key && (tb.barberId === "ALL" || tb.barberId === barberScope)
+      (tb) => !tb.removedAt && tb.dateKey === key && (tb.barberId === "ALL" || tb.barberId === barberScope)
     );
     // dayOfWeek convención del motor: 0=domingo … 6=sábado (getUTCDay)
     const dow = new Date(`${key}T12:00:00-05:00`).getDay();
@@ -188,10 +188,13 @@ function DayEditor({ dateKey, barberScope, barberName, isOwner, onClose }: {
   const [, force] = useState(0);
   const db = getDB();
   const blocks = (db.timeBlocks ?? []).filter(
-    (tb) => tb.dateKey === dateKey && (tb.barberId === "ALL" || tb.barberId === barberScope)
+    (tb) => !tb.removedAt && tb.dateKey === dateKey && (tb.barberId === "ALL" || tb.barberId === barberScope)
   );
   const shopClosed = !!db.blockedDates?.[dateKey]; // cierre de toda la barbería
-  const myClosure = db.barberClosures?.[barberScope]?.[dateKey] ?? null; // cierre propio de este barbero
+  const myClosure = (() => { // cierre propio VIGENTE (tombstone = abierto)
+    const c = db.barberClosures?.[barberScope]?.[dateKey];
+    return c && !c.removedAt ? c : null;
+  })();
   const [from, setFrom] = useState("13:00");
   const [to, setTo] = useState("14:00");
   const [reason, setReason] = useState("Almuerzo");
@@ -221,17 +224,22 @@ function DayEditor({ dateKey, barberScope, barberName, isOwner, onClose }: {
     try { deleteTimeBlock(id, isOwner ? "Dueño" : barberName); } catch { /* noop */ }
   }
 
-  /** Cierra/abre el día: por defecto SOLO el barbero cuyo calendario se edita
-   *  (sus compañeros siguen atendiendo); el dueño puede elegir toda la barbería. */
+  /** Abre/cierra el día del BARBERO de este calendario (siempre disponible:
+   *  su calendario es independiente). El dueño en modo 'Toda la barbería'
+   *  usa el cierre global (fila superior). */
   function toggleDayClosed() {
     setErr(null);
     setCancelInfo(null);
     try {
-      const target = isOwner && scope === "ALL" ? "ALL" : barberScope;
-      const wasClosed = target === "ALL" ? shopClosed : !!myClosure;
-      const res = setBarberDayClosed(target, dateKey, !wasClosed, isOwner ? "Dueño" : barberName, isOwner ? "Cerrado por el dueño" : "Cerrado por el barbero");
-      if (res.cancelled.length > 0) {
-        setCancelInfo(`Se cancelaron ${res.cancelled.length} cita(s) de ese día — cada cliente afectado quedó notificado.`);
+      const globalTarget = isOwner && scope === "ALL";
+      if (globalTarget) {
+        // fila del dueño: abrir/cerrar TODA la barbería
+        const res = setBarberDayClosed("ALL", dateKey, !shopClosed, "Dueño", "Cerrado por el dueño");
+        if (res.cancelled.length > 0) setCancelInfo(`Se cancelaron ${res.cancelled.length} cita(s) de ese día — cada cliente afectado quedó notificado.`);
+      } else {
+        // fila del barbero: SU día, independiente de la barbería y de los demás
+        const res = setBarberDayClosed(barberScope, dateKey, !myClosure, isOwner ? "Dueño" : barberName, isOwner ? "Cerrado por el dueño" : "Cerrado por el barbero");
+        if (res.cancelled.length > 0) setCancelInfo(`Se cancelaron ${res.cancelled.length} cita(s) de ${isOwner ? barberName : "tu agenda"} — cada cliente afectado quedó notificado.`);
       }
       force((n) => n + 1);
     } catch (ex) {
@@ -246,25 +254,29 @@ function DayEditor({ dateKey, barberScope, barberName, isOwner, onClose }: {
           <DialogTitle>{tituloDia} · {isOwner ? barberName : "tu agenda"}</DialogTitle>
         </DialogHeader>
 
-        {/* estado del día */}
+        {/* estado del día: dos controles separados —
+            · el estado del barbero de este calendario lo abre/cierra él mismo
+              (o el dueño): SIEMPRE disponible, aunque la barbería esté cerrada;
+            · el cierre de TODA la barbería es exclusivo del dueño. */}
         <div className="space-y-2">
+          {isOwner && shopClosed ? (
+            <div className="flex items-center justify-between rounded-xl bg-melo/10 px-3 py-2 text-sm">
+              <span>🔴 Barbería cerrada (día completo)</span>
+              <Button size="sm" variant="outline" className="h-8" onClick={toggleDayClosed}>
+                <><Sun className="mr-1 h-3.5 w-3.5" /> Abrir barbería</>
+              </Button>
+            </div>
+          ) : null}
           <div className="flex items-center justify-between rounded-xl bg-cream px-3 py-2 text-sm">
             <span>
-              {shopClosed ? "🔴 Barbería cerrada (día completo)" : myClosure ? "🔴 Tu día está cerrado" : "🟢 Día laborable"}
+              {myClosure ? `🔴 ${isOwner ? barberName : "Tu día"} está cerrado` : `🟢 ${isOwner ? barberName : "Tu día"} laborable`}
+              {shopClosed ? <span className="block text-[10px] text-ink-soft">además la barbería está cerrada (solo el dueño la abre)</span> : null}
             </span>
-            {shopClosed ? (
-              isOwner ? (
-                <Button size="sm" variant="outline" className="h-8" onClick={toggleDayClosed}>
-                  <><Sun className="mr-1 h-3.5 w-3.5" /> Abrir día</>
-                </Button>
-              ) : <span className="text-[10px] text-ink-soft">solo el dueño puede abrirlo</span>
-            ) : (
-              <Button size="sm" variant="outline" className="h-8" onClick={toggleDayClosed}>
-                {myClosure
-                  ? <><Sun className="mr-1 h-3.5 w-3.5" /> Abrir mi día</>
-                  : <><CalendarX2 className="mr-1 h-3.5 w-3.5" /> {isOwner && scope === "ALL" ? "Cerrar día de TODOS" : "Cerrar mi día completo"}</>}
-              </Button>
-            )}
+            <Button size="sm" variant="outline" className="h-8" onClick={toggleDayClosed}>
+              {myClosure
+                ? <><Sun className="mr-1 h-3.5 w-3.5" /> Abrir mi día</>
+                : <><CalendarX2 className="mr-1 h-3.5 w-3.5" /> {isOwner && scope === "ALL" ? "Cerrar día de TODOS" : "Cerrar mi día completo"}</>}
+            </Button>
           </div>
           {/* un cierre de barbero NO afecta a los demás: se explica aquí */}
           {isOwner && scope !== "ALL" ? (

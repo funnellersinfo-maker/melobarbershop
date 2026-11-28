@@ -585,17 +585,11 @@ export function AvailabilityEditor({ barberId, canEdit, note }: { barberId: stri
       const before = [...rows];
       const now = new Date().toISOString();
       mutateDB((d) => {
-        // conserva el sello de las ventanas que no cambian (para el merge del sync);
-        // el sello nuevo solo en las que sí cambiaron, con el estado active REAL
-        const prev = new Map((d.availability[barberId] ?? []).map((w) => [`${w.dayOfWeek}:${w.startTime}:${w.endTime}`, w]));
-        d.availability[barberId] = draft.map((r) => {
-          const key = `${r.dayOfWeek}:${r.startTime}:${r.endTime}`;
-          const old = prev.get(key);
-          const changed = !old || old.active !== r.active;
-          // sello siempre presente: o el cambio es nuevo (now) o hereda el
-          // previo; si no había, now — para que el merge del sync tenga base
-          return { ...r, updatedAt: changed ? now : (old?.updatedAt ?? now) };
-        });
+        // Sella TODO el conjunto con el mismo sello: así el merge por barbero
+        // del sync compara "quién guardó más reciente" y las ELIMINACIONES de
+        // ventanas también propagan (antes una copia vieja las revivía).
+        // El estado active REAL de cada ventana es el que se guarda — sin forzar true.
+        d.availability[barberId] = draft.map((r) => ({ ...r, updatedAt: now }));
       });
       audit("AVAILABILITY", barberId, "UPDATE", "Propietario", before, draft);
       toast({ title: "Disponibilidad guardada", description: "Los nuevos horarios aplican para futuras reservas." });

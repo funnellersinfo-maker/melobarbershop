@@ -57,13 +57,15 @@ const COLLECTIONS: Array<{ key: CollKey; union: boolean }> = [
   { key: "services", union: false },
 ];
 
-function stampOf(o: { createdAt?: string | null; updatedAt?: string | null; completedAt?: string | null; receivedAt?: string | null; validFrom?: string | null }): string {
+function stampOf(o: { createdAt?: string | null; updatedAt?: string | null; completedAt?: string | null; receivedAt?: string | null; validFrom?: string | null; removedAt?: string | null }): string {
   // El sello más reciente entre todos los campos de tiempo: createdAt es fijo
   // tras la creación, pero updatedAt/completedAt/receivedAt cambian con cada
   // mutación real (cambio de estado, visita contada, reembolso…). Sin esto,
   // un dispositivo con una copia vieja (cita RESERVED) "gana" el merge y
   // revierte para siempre el estado nuevo del servidor (cita COMPLETED).
-  return String(o.updatedAt ?? o.createdAt ?? o.receivedAt ?? o.completedAt ?? o.validFrom ?? "");
+  // removedAt (tombstone de bloqueos de horas) también cuenta: un borrado
+  // reciente gana sobre una copia vieja que aún lo trae vivo.
+  return String(o.updatedAt ?? o.removedAt ?? o.createdAt ?? o.receivedAt ?? o.completedAt ?? o.validFrom ?? "");
 }
 
 function unionById<T extends { id: string }>(local: T[], remote: T[]): T[] {
@@ -123,13 +125,16 @@ function mergeBarberClosures(
   remote: DB["barberClosures"],
 ): DB["barberClosures"] {
   // cierres de día completo por barbero: unión por (barbero, fecha); en
-  // colisión gana el sello más reciente — cerrar o abrir un día en un
-  // dispositivo nunca lo revierte otro con una copia vieja.
+  // colisión gana el SELLO más reciente (at/removedAt, tombstone = abierto).
+  // Abrir el día AQUÍ (tombstone local) vence al cierre del servidor; una
+  // copia vieja no puede revivir un cierre ya abierto.
   const out: DB["barberClosures"] = { ...(remote ?? {}) };
+  const stampOf = (c: { at?: string; removedAt?: string }) =>
+    Math.max(Date.parse(c.at ?? "") || 0, Date.parse(c.removedAt ?? "") || 0);
   for (const [bid, days] of Object.entries(local ?? {})) {
     for (const [dateKey, closure] of Object.entries(days ?? {})) {
       const r = remote?.[bid]?.[dateKey];
-      if (!r || (closure.at ?? "") > (r.at ?? "")) {
+      if (!r || stampOf(closure) > stampOf(r)) {
         if (!out[bid]) out[bid] = {};
         out[bid][dateKey] = closure;
       }
@@ -197,9 +202,19 @@ export function mergeStates(local: MergeSide, remote: MergeSide) {
   // así la edición de un barbero nunca es pisada por un cambio de catálogo del dueño
   db.availability = mergeAvailability(local.db.availability, remote.db.availability);
   db.barberServices = mergeBarberServices(local.db.barberServices, remote.db.barberServices);
-  // días cerrados: unión con desempate por quién escribió más reciente (el que
-  // tiene cambio local gana su versión; los cierres remotos nunca se pierden)
-  db.blockedDates = mergeBlockedDates(local.db.blockedDates ?? {}, remote.db.blockedDates ?? {}, local.__wins);
+  // días cerrados (barbería completa): desempate por SELLO de última edición —
+  // una apertura hecha aquí nunca es revertida por una copia vieja del servidor
+  db.blockedDates = mergeBlockedDates(
+    local.db.blockedDates ?? {},
+    remote.db.blockedDates ?? {},
+    local.__wins,
+    local.db.blockedDatesAt ?? {},
+    remote.db.blockedDatesAt ?? {},
+  );
+  db.blockedDatesAt = {
+    ...(remote.db.blockedDatesAt ?? {}),
+    ...(local.db.blockedDatesAt ?? {}),
+  };
   // cierres de día por barbero (calendarios independientes): unión por sello
   db.barberClosures = mergeBarberClosures(local.db.barberClosures ?? {}, remote.db.barberClosures ?? {});
   const admin = latestAdmin(local.admin, remote.admin);
@@ -216,10 +231,34 @@ function mergeBlockedDates(
   local: Record<string, string>,
   remote: Record<string, string>,
   localWins: boolean,
+  localAt: Record<string, string>,
+  remoteAt: Record<string, string>,
 ): Record<string, string> {
+  // desempate por SELLO (blockedDatesAt), no por contenido: abrir un día
+  // (delete) es una edición con la última palabra — una copia vieja con el
+  // cierre no puede revivirlo. El sello también evita que cierres hechos
+  // queden borrados por pushes con copias viejas.
   const out: Record<string, string> = { ...remote };
-  for (const [k, v] of Object.entries(local)) {
-    if (!(k in remote) || localWins) out[k] = v;
+  const stampOf = (k: string, m: Record<string, string>) => Date.parse(m[k] ?? "") || 0;
+  for (const k of new Set([...Object.keys(local), ...Object.keys(remote)])) {
+    const l = local[k];
+    const r = remote[k];
+    if (l === undefined && r === undefined) continue;
+    const lAt = stampOf(k, localAt);
+    const rAt = stampOf(k, remoteAt);
+    if (l !== undefined && r === undefined) {
+      if (lAt >= rAt || !r && lAt > 0) out[k] = l; // cierre nuevo local: lo crea
+      else if (lAt === 0) out[k] = l; // instalación sin sellos: comportamiento previo
+      else delete out[k]; // la apertura remota más nueva gana
+    } else if (l === undefined && r !== undefined) {
+      // el local no lo tiene: o nunca existió aquí, o lo ABRIÓN aquí. Solo se
+      // borra si este dispositivo tiene un sello de apertura MÁS NUEVO que el
+      // cierre remoto (la apertura fue hecha aquí); si no, el cierre remoto persiste
+      if (lAt > rAt) delete out[k];
+    } else if (l !== undefined && r !== undefined) {
+      if (lAt > rAt || (lAt === rAt && localWins)) out[k] = l;
+      else out[k] = r;
+    }
   }
   return out;
 }

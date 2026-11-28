@@ -100,8 +100,15 @@ export function slotsForService(db: DB, serviceId: string, dateKey: string, barb
 /** ¿El rango [from,to) choca con un bloqueo de esa fecha para el barbero o para todos? */
 export function timeBlocksHit(db: DB, dateKey: string, barberId: string, fromMin: number, toMin: number): boolean {
   return (db.timeBlocks ?? []).some(
-    (tb) => tb.dateKey === dateKey && (tb.barberId === "ALL" || tb.barberId === barberId) &&
+    (tb) => !tb.removedAt && tb.dateKey === dateKey && (tb.barberId === "ALL" || tb.barberId === barberId) &&
       fromMin < tb.endMin && toMin > tb.startMin
+  );
+}
+
+/** Bloqueos de horas VIGENTES (sin tombstone) para una fecha y barbero. */
+export function activeTimeBlocks(db: DB, dateKey: string, barberId: string): TimeBlock[] {
+  return (db.timeBlocks ?? []).filter(
+    (tb) => !tb.removedAt && tb.dateKey === dateKey && (tb.barberId === "ALL" || tb.barberId === barberId)
   );
 }
 
@@ -128,13 +135,18 @@ export function createTimeBlock(input: {
   return block;
 }
 
-/** Elimina un bloqueo (desbloquear). */
+/** Elimina un bloqueo (desbloquear). Deja tombstone con sello para que el
+ *  sync no lo devuelva desde dispositivos con copia vieja. */
 export function deleteTimeBlock(blockId: string, actorName: string): void {
   const db = getDB();
   const block = (db.timeBlocks ?? []).find((x) => x.id === blockId);
-  if (!block) fail("Bloqueo no encontrado");
-  mutateDB((d) => { d.timeBlocks = (d.timeBlocks ?? []).filter((x) => x.id !== blockId); });
-  audit("TIME_BLOCK", blockId, "DELETE", actorName, block, null);
+  if (!block || block.removedAt) fail("Bloqueo no encontrado");
+  const now = new Date().toISOString();
+  mutateDB((d) => {
+    const x = (d.timeBlocks ?? []).find((t) => t.id === blockId);
+    if (x) x.removedAt = now;
+  });
+  audit("TIME_BLOCK", blockId, "DELETE", actorName, block, { ...block, removedAt: now });
 }
 
 // ---------- creación ----------
@@ -585,17 +597,24 @@ export function blockDay(dateKey: string, motivo: string, actorName: string): { 
   mutateDB((d) => {
     if (!d.blockedDates) d.blockedDates = {};
     d.blockedDates[dateKey] = motivo;
+    if (!d.blockedDatesAt) d.blockedDatesAt = {};
+    d.blockedDatesAt[dateKey] = new Date().toISOString(); // sello: la última palabra sobre ese día
   });
   audit("BOOKING", dateKey, "BLOCK_DAY", actorName, null, { motivo, canceladas: cancelled.length });
   return { cancelled };
 }
 
-/** Vuelve a abrir un día cerrado. */
+/** Vuelve a abrir un día cerrado. Deja sello en blockedDatesAt: la APERTURA
+ *  también es una edición con la última palabra (el sync no la revierte). */
 export function unblockDay(dateKey: string, actorName: string): boolean {
   const db = getDB();
   if (!db.blockedDates?.[dateKey]) return false;
   const motivo = db.blockedDates[dateKey];
-  mutateDB((d) => { if (d.blockedDates) delete d.blockedDates[dateKey]; });
+  mutateDB((d) => {
+    if (d.blockedDates) delete d.blockedDates[dateKey];
+    if (!d.blockedDatesAt) d.blockedDatesAt = {};
+    d.blockedDatesAt[dateKey] = new Date().toISOString();
+  });
   audit("BOOKING", dateKey, "UNBLOCK_DAY", actorName, { motivo }, null);
   return true;
 }
@@ -660,20 +679,25 @@ export function setBarberDayClosed(
 
   const ok = mutateDB((d) => {
     if (!d.barberClosures) d.barberClosures = {};
+    if (!d.barberClosures[barberId]) d.barberClosures[barberId] = {};
     if (closed) {
-      if (!d.barberClosures[barberId]) d.barberClosures[barberId] = {};
+      // cerrar: sello de cierre vivo (limpia tombstone previa si re-cierra)
       d.barberClosures[barberId][dateKey] = { motivo: motivoFinal, at: now };
-    } else if (d.barberClosures[barberId]) {
-      delete d.barberClosures[barberId][dateKey];
+    } else {
+      // abrir: TOMBSTONE — queda el registro con removedAt para que el sync
+      // no traiga de vuelta el cierre desde un dispositivo con copia vieja
+      const prev = d.barberClosures[barberId][dateKey];
+      d.barberClosures[barberId][dateKey] = { motivo: prev?.motivo ?? motivoFinal, at: prev?.at ?? now, removedAt: now };
     }
   });
   if (!ok.saved) fail("No se pudo guardar el cambio (almacenamiento lleno)");
-  audit(closed ? "BOOKING" : "BOOKING", `${barberId}:${dateKey}`, closed ? "BARBER_CLOSE_DAY" : "BARBER_OPEN_DAY", actorName, null, { motivo: motivoFinal });
+  audit("BOOKING", `${barberId}:${dateKey}`, closed ? "BARBER_CLOSE_DAY" : "BARBER_OPEN_DAY", actorName, null, { motivo: motivoFinal });
   return { cancelled };
 }
 
 /** ¿Ese barbero tiene cerrado ese día (cierre propio o cierre de toda la barbería)? */
 export function isBarberDayClosed(db: DB, barberId: string, dateKey: string): boolean {
   if (db.blockedDates?.[dateKey]) return true; // cierre global de la barbería
-  return !!db.barberClosures?.[barberId]?.[dateKey];
+  const closure = db.barberClosures?.[barberId]?.[dateKey];
+  return !!closure && !closure.removedAt; // tombstone = día ABIERTO
 }

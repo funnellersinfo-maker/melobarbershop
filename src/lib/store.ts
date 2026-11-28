@@ -365,9 +365,13 @@ export type DB = {
   comments: Comment[];
   /** Días completamente cerrados para toda la barbería: "2026-11-24" -> motivo (fumigación, vacaciones…) */
   blockedDates: Record<string, string>;
-  /** Cierres de día COMPLETO POR BARBERO (3 calendarios independientes): barberId -> dateKey -> {motivo, at}.
-   *  Si un barbero cierra su día, los demás barberos siguen atendiendo ese día. */
-  barberClosures: Record<string, Record<string, { motivo: string; at: string }>>;
+  /** Sello de la ÚLTIMA edición de cada día global: evita que el sync revierta
+   *  una apertura (el merge compara sellos y la eliminación persiste). */
+  blockedDatesAt: Record<string, string>;
+  /** Cierres de día COMPLETO POR BARBERO (3 calendarios independientes): barberId -> dateKey -> {motivo, at, removedAt?}.
+   *  Si un barbero cierra su día, los demás barberos siguen atendiendo ese día.
+   *  removedAt = tombstone: el barbero ABRIÓ su día; el sello evita que el sync lo vuelva a cerrar. */
+  barberClosures: Record<string, Record<string, { motivo: string; at: string; removedAt?: string }>>;
   /** Bloqueos de horas en fechas concretas (2.0): "2026-12-03 14:00-16:30 para Ronald". */
   timeBlocks: TimeBlock[];
   // ---- 2.0 ----
@@ -390,6 +394,9 @@ export type TimeBlock = {
   reason: string; // almuerzo, diligencia, fumigación…
   createdAt: string;
   createdBy: string; // nombre del actor
+  /** Tombstone: el bloqueo fue ELIMINADO en el sello indicado; evita que el
+   *  sync lo traiga de vuelta desde un dispositivo con copia vieja. */
+  removedAt?: string;
 };
 
 export const DEVICE_ID_KEY = "melo.deviceId.v1";
@@ -497,6 +504,7 @@ export function seedDB(): DB {
     posts: [],
     comments: [],
     blockedDates: {},
+    blockedDatesAt: {}, // sellos de última edición por día (persistencia de aperturas)
     barberClosures: {}, // cierres de día completo por barbero (calendarios independientes)
     // ---- 2.0 ----
     clients: [],
@@ -819,7 +827,7 @@ export function getDB(): DB {
       writeJSONQuiet(DB_KEY, memDb); // persistir de inmediato (sin eco de sincronización)
     } else {
       // instalaciones con esquema v2 anterior a blockedDates: rellenar campos nuevos
-      memDb = { ...stored, blockedDates: stored.blockedDates ?? {}, barberClosures: stored.barberClosures ?? {} };
+      memDb = { ...stored, blockedDates: stored.blockedDates ?? {}, barberClosures: stored.barberClosures ?? {}, blockedDatesAt: stored.blockedDatesAt ?? {} };
     }
     // ---- migración 2.0 en vivo: colecciones nuevas vacías (nunca rompe datos existentes)
     if (!memDb.clients) memDb = { ...memDb, clients: [] };
@@ -831,6 +839,33 @@ export function getDB(): DB {
     if (!memDb.campaigns) memDb = { ...memDb, campaigns: [] };
     if (!memDb.timeBlocks) memDb = { ...memDb, timeBlocks: [] };
     if (!memDb.barberClosures) memDb = { ...memDb, barberClosures: {} };
+    if (!memDb.blockedDatesAt) memDb = { ...memDb, blockedDatesAt: {} };
+    // ---- migración de cierres globales hechos POR BARBEROS (bug pre-2.1):
+    // "Cerrado por el barbero" en blockedDates cerró la barbería entera.
+    // Se convierten en cierres por barbero para TODOS los barberos activos y
+    // la barbería queda ABIERTA ese día. Solo se migran los que no tengan
+    // sello en blockedDatesAt (cierre del dueño legítimo: se queda global).
+    if ((globalThis as { __meloMigratedLegacyBarberClosures?: boolean }).__meloMigratedLegacyBarberClosures !== true) {
+      (globalThis as { __meloMigratedLegacyBarberClosures?: boolean }).__meloMigratedLegacyBarberClosures = true;
+      const LEGACY = "cerrado por el barbero";
+      const migrados: string[] = [];
+      for (const [k, motivo] of Object.entries(memDb.blockedDates ?? {})) {
+        if (String(motivo).toLowerCase() === LEGACY && !(memDb.blockedDatesAt ?? {})[k]) {
+          const now = new Date().toISOString();
+          for (const b of memDb.barbers ?? []) {
+            if (!b.active) continue;
+            if (!memDb.barberClosures[b.id]) memDb.barberClosures[b.id] = {};
+            if (!memDb.barberClosures[b.id][k]) memDb.barberClosures[b.id][k] = { motivo: "Cerrado por el barbero", at: now };
+          }
+          delete memDb.blockedDates[k];
+          memDb.blockedDatesAt[k] = now; // la apertura de la barbería también queda sellada
+          migrados.push(k);
+        }
+      }
+      if (migrados.length > 0) {
+        try { console.info("[melo] cierres de barbero migrados a calendarios independientes:", migrados.join(", ")); } catch { /* SSR */ }
+      }
+    }
     // ventanas sin sello (instalaciones viejas): sello neutro para que el merge
     // por updatedAt las trate como base y no pisen ediciones nuevas de otros
     if (memDb.availability) {
@@ -849,6 +884,16 @@ export function getDB(): DB {
           { id: "rwd-10v", name: "Corte gratis 10ª visita", description: "Tu décima visita completada es gratis: ¡el corte lo paga la casa!", requiredVisits: 10, serviceId: memDb.services[0]?.id ?? null, discountPct: 0, active: true },
         ],
       };
+    }
+    // persistir de inmediato cualquier migración en vivo hecha arriba
+    // (blockedDatesAt, cierres migrados, sellos de ventanas…): sin esto el
+    // estado corregido solo vivía en memoria y el sync lo revertía al bajar
+    // la copia vieja del servidor.
+    if (typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem(DB_KEY);
+        if (raw !== JSON.stringify(memDb)) writeJSONQuiet(DB_KEY, memDb);
+      } catch { /* almacenamiento bloqueado: seguir con la copia en memoria */ }
     }
   }
   return memDb;
