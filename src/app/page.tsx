@@ -17,6 +17,7 @@ import { CommissionsView } from "@/components/melo/CommissionsView";
 import { SettlementsView } from "@/components/melo/SettlementsView";
 import { AdjustmentsView, ExpensesView } from "@/components/melo/AdjustmentsExpenses";
 import { CatalogView, WorkersView, MyAvailabilityView, AuditView } from "@/components/melo/TeamCatalog";
+import { AvailabilityCalendarView } from "@/components/melo/AvailabilityCalendar";
 import { ReportsView } from "@/components/melo/ReportsView";
 import { NotificationsView, SocialModerationView, MyProfileView } from "@/components/melo/NotifSettings";
 import { SettingsView } from "@/components/melo/SettingsView";
@@ -151,6 +152,11 @@ export default function Page() {
             return <MyProfileView user={user} />;
           case "myAvailability":
             return <MyAvailabilityView user={user} />;
+          // 2.0: calendario visual de disponibilidad (dueño controla a todos; barbero solo el suyo)
+          case "availabilityCalendar":
+            return <AvailabilityCalendarView user={user} />;
+          case "myCalendar":
+            return <AvailabilityCalendarView user={user} />;
           default:
             return user.role === "OWNER" ? <OwnerDashboard go={(v) => setView(v)} /> : <BarberDashboard user={user} />;
         }

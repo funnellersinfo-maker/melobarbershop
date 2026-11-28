@@ -532,6 +532,8 @@ export function PaymentDialog({ apptId, onClose, onPaid }: { apptId: string; onC
   const [externalRef, setExternalRef] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // 2.0: el monto es libremente editable — puede superar el ticket (ajuste final)
+  const exceso = Number(amount) > pendiente ? Number(amount) - pendiente : 0;
   // idempotencia: identificador por apertura del diálogo
   const [reqId] = useState(() => (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `pay-${Date.now()}-${Math.random()}`));
 
@@ -567,8 +569,13 @@ export function PaymentDialog({ apptId, onClose, onPaid }: { apptId: string; onC
         <div className="mt-4 grid gap-3">
           <div className="grid gap-1">
             <Label>Monto recibido</Label>
-            <Input type="number" min={1} max={pendiente} value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <Input type="number" min={1} value={amount} onChange={(e) => setAmount(e.target.value)} />
           </div>
+          {exceso > 0 ? (
+            <div className="rounded-lg bg-brass/10 p-2 text-xs text-brass-dark">
+              El valor final excede el ticket en <b>{cop(exceso)}</b>: se registrará tal cual con nota de ajuste (visible para el dueño).
+            </div>
+          ) : null}
           <div className="grid gap-1">
             <Label>Método</Label>
             <Select value={method} onValueChange={(v) => setMethod(v as "CASH" | "TRANSFER" | "CARD" | "OTHER")}>
@@ -586,7 +593,7 @@ export function PaymentDialog({ apptId, onClose, onPaid }: { apptId: string; onC
           ) : null}
           {err ? <div className="rounded-lg bg-melo/10 p-2 text-sm text-melo-dark">{err}</div> : null}
           <p className="text-xs text-ink-soft">
-            El pago se registra una sola vez y no puede superar el valor neto de la cita. Se suma automáticamente a la caja del propietario.
+            El monto es editable: si el valor final difiere del ticket (servicios extra o ajuste), se registra tal cual con nota de ajuste para el dueño. Se suma automáticamente a la caja.
           </p>
         </div>
         <div className="mt-4 flex justify-end gap-2">

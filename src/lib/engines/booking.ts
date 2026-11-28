@@ -1,7 +1,7 @@
 "use client";
 // Motor de reservas en cliente: disponibilidad, solapamientos y flujo de la cita.
 import {
-  type Appointment, type AppointmentStatus, type DB, mutateDB, getDB, audit, pushNotification,
+  type Appointment, type AppointmentStatus, type DB, type TimeBlock, mutateDB, getDB, audit, pushNotification,
   appointmentCode, cuid, getBookingConfig,
 } from "@/lib/store";
 import {
@@ -83,6 +83,8 @@ export function slotsForService(db: DB, serviceId: string, dateKey: string, barb
         const e = new Date(s.getTime() + service.durationMin * 60000);
         const busy = blocking.some((b2) => overlaps(s, e, new Date(b2.startTime), new Date(b2.endTime)));
         if (busy) continue;
+        // 2.0: rango bloqueado en esa fecha para este barbero (o para todos)
+        if (timeBlocksHit(db, dateKey, b.id, m, m + service.durationMin)) continue;
         if (!byMinute.has(m)) byMinute.set(m, new Set());
         byMinute.get(m)!.add(b.id);
       }
@@ -91,6 +93,48 @@ export function slotsForService(db: DB, serviceId: string, dateKey: string, barb
   return Array.from(byMinute.entries())
     .map(([m, set]) => ({ time: hm(m), startMin: m, barbers: Array.from(set) }))
     .sort((a, b) => a.startMin - b.startMin);
+}
+
+// ---------- bloqueos de horas en fechas concretas (2.0) ----------
+
+/** ¿El rango [from,to) choca con un bloqueo de esa fecha para el barbero o para todos? */
+export function timeBlocksHit(db: DB, dateKey: string, barberId: string, fromMin: number, toMin: number): boolean {
+  return (db.timeBlocks ?? []).some(
+    (tb) => tb.dateKey === dateKey && (tb.barberId === "ALL" || tb.barberId === barberId) &&
+      fromMin < tb.endMin && toMin > tb.startMin
+  );
+}
+
+/** Crea un bloqueo de rango de horas. barberId "ALL" = toda la barbería. */
+export function createTimeBlock(input: {
+  dateKey: string; startMin: number; endMin: number; barberId: string | "ALL"; reason: string; createdBy: string;
+}): TimeBlock {
+  const db = getDB();
+  if (input.startMin >= input.endMin) fail("La hora de fin debe ser posterior a la de inicio");
+  if (input.startMin < 0 || input.endMin > 24 * 60) fail("El rango debe estar entre 00:00 y 24:00");
+  const reason = input.reason.trim() || "Bloqueado";
+  const block: TimeBlock = {
+    id: cuid("tblk"),
+    dateKey: input.dateKey,
+    startMin: input.startMin,
+    endMin: input.endMin,
+    barberId: input.barberId,
+    reason: reason.slice(0, 80),
+    createdAt: new Date().toISOString(),
+    createdBy: input.createdBy,
+  };
+  mutateDB((d) => { (d.timeBlocks ??= []).push(block); });
+  audit("TIME_BLOCK", block.id, "CREATE", input.createdBy, null, block);
+  return block;
+}
+
+/** Elimina un bloqueo (desbloquear). */
+export function deleteTimeBlock(blockId: string, actorName: string): void {
+  const db = getDB();
+  const block = (db.timeBlocks ?? []).find((x) => x.id === blockId);
+  if (!block) fail("Bloqueo no encontrado");
+  mutateDB((d) => { d.timeBlocks = (d.timeBlocks ?? []).filter((x) => x.id !== blockId); });
+  audit("TIME_BLOCK", blockId, "DELETE", actorName, block, null);
 }
 
 // ---------- creación ----------
@@ -180,6 +224,15 @@ export function createAppointment(input: CreateInput): Appointment {
       overlaps(startTime, endTime, new Date(a.startTime), new Date(a.endTime))
   );
   if (conflict) fail("El horario se cruza con otra cita del barbero");
+
+  // 2.0: rango bloqueado en esa fecha concreta (almuerzo, diligencia, fumigación…)
+  if (timeBlocksHit(db, input.dateKey, barberId, input.startMin, input.startMin + service.durationMin)) {
+    const reason = (db.timeBlocks ?? []).find(
+      (tb) => tb.dateKey === input.dateKey && (tb.barberId === "ALL" || tb.barberId === barberId) &&
+        input.startMin < tb.endMin && input.startMin + service.durationMin > tb.startMin
+    )?.reason;
+    fail(`Esa hora está bloqueada${reason ? ` (${reason})` : ""}: escoge otra hora`);
+  }
 
   const codes = new Set(db.appointments.map((a) => a.code));
   const appt: Appointment = {
@@ -375,6 +428,11 @@ export function rescheduleAppointment(apptId: string, dateKey: string, time: str
   );
   if (conflict) fail("El nuevo horario se cruza con otra cita del barbero");
 
+  // 2.0: rango bloqueado en la nueva fecha concreta
+  if (timeBlocksHit(db, dateKey, barberId, startMin, startMin + service.durationMin)) {
+    fail("La nueva hora está bloqueada en esa fecha: escoge otra hora");
+  }
+
   const before = { ...appt };
   mutateDB((d) => {
     const a = d.appointments.find((x) => x.id === apptId)!;
@@ -400,12 +458,15 @@ export function registerPayment(params: {
   const appt = db.appointments.find((a) => a.id === params.appointmentId);
   if (!appt) fail("Cita no encontrada");
   if (appt.status !== "COMPLETED") fail("Solo se registran pagos en citas completadas");
+  if (params.amount <= 0) fail("El monto debe ser mayor que cero");
+  // 2.0: el valor final REAL es editable por el barbero — puede superar el
+  // valor del ticket (servicios extra, ajustes al final). La diferencia queda
+  // registrada en las notas para trazabilidad, sin bloquear la operación.
   const pagado = db.payments
     .filter((p) => p.appointmentId === params.appointmentId)
     .reduce((s, p) => s + p.amount - p.refundedAmount, 0);
   const net = appt.priceSnapshot - appt.discount;
-  if (params.amount <= 0) fail("El monto debe ser mayor que cero");
-  if (pagado + params.amount > net) fail("El pago supera el valor neto de la cita");
+  const exceso = pagado + Math.round(params.amount) - net;
 
   const payment = {
     id: cuid("pay"),
@@ -415,7 +476,9 @@ export function registerPayment(params: {
     status: "CONFIRMED" as const,
     refundedAmount: 0,
     externalRef: params.externalRef || null,
-    notes: null,
+    notes: exceso > 0
+      ? `Valor final ajustado por ${params.registeredByName}: excede el ticket en $ ${exceso.toLocaleString("es-CO")}`
+      : null,
     refundReason: null,
     receivedAt: new Date().toISOString(),
     registeredById: params.registeredById,

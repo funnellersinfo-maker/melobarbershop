@@ -359,6 +359,8 @@ export type DB = {
   comments: Comment[];
   /** Días completamente cerrados para toda la barbería: "2026-11-24" -> motivo (fumigación, vacaciones…) */
   blockedDates: Record<string, string>;
+  /** Bloqueos de horas en fechas concretas (2.0): "2026-12-03 14:00-16:30 para Ronald". */
+  timeBlocks: TimeBlock[];
   // ---- 2.0 ----
   clients: Client[];
   rewards: Reward[];
@@ -367,6 +369,18 @@ export type DB = {
   memberships: Membership[];
   products: Product[];
   campaigns: Campaign[];
+};
+
+/** Bloqueo de rango de horas para un barbero (o toda la barbería) en una fecha concreta. */
+export type TimeBlock = {
+  id: string;
+  dateKey: string; // "2026-12-03" (Bogotá)
+  startMin: number; // minutos desde medianoche Bogotá (inclusive)
+  endMin: number; // exclusive
+  barberId: string | "ALL"; // "ALL" = todos los barberos
+  reason: string; // almuerzo, diligencia, fumigación…
+  createdAt: string;
+  createdBy: string; // nombre del actor
 };
 
 export const DEVICE_ID_KEY = "melo.deviceId.v1";
@@ -507,6 +521,7 @@ export function seedDB(): DB {
       { id: "prd-2", name: "Aceite para barba", brand: "Barbería", description: "Nutre y controla la barba con aroma a madera.", photo: null, price: 30000, cost: 18000, stock: 8, memberOnly: false, active: true },
     ],
     campaigns: [],
+    timeBlocks: [],
   };
 }
 
@@ -804,6 +819,7 @@ export function getDB(): DB {
     if (!memDb.memberships) memDb = { ...memDb, memberships: [] };
     if (!memDb.products) memDb = { ...memDb, products: [] };
     if (!memDb.campaigns) memDb = { ...memDb, campaigns: [] };
+    if (!memDb.timeBlocks) memDb = { ...memDb, timeBlocks: [] };
     // recompensas por defecto (5ª visita / 10ª visita) solo la primera vez
     if (memDb.rewards.length === 0 && memDb.services.length > 0) {
       memDb = {

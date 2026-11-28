@@ -22,6 +22,7 @@ export type ViewId =
   | "dashboard" | "agenda" | "payments" | "commissions" | "settlements" | "adjustments"
   | "expenses" | "catalog" | "workers" | "reports" | "notifications" | "audit" | "settings"
   | "social" | "share" | "myProfile" | "myAvailability"
+  | "availabilityCalendar" | "myCalendar"
   // 2.0
   | "crm" | "loyalty" | "memberships" | "products" | "promos" | "marketing";
 
@@ -60,6 +61,7 @@ export function AppShell({
     ? [
         { id: "dashboard", label: "Panel", icon: <LayoutDashboard className="h-4 w-4" />, show: true },
         { id: "agenda", label: "Agenda", icon: <CalendarDays className="h-4 w-4" />, show: true },
+        { id: "availabilityCalendar", label: "Calendario", icon: <Clock className="h-4 w-4" />, show: true },
         { id: "payments", label: "Pagos y caja", icon: <Wallet className="h-4 w-4" />, show: true },
         { id: "commissions", label: "Comisiones", icon: <Percent className="h-4 w-4" />, show: true },
         { id: "settlements", label: "Liquidaciones", icon: <HandCoins className="h-4 w-4" />, show: true },
@@ -88,6 +90,7 @@ export function AppShell({
         { id: "settlements", label: "Mis liquidaciones", icon: <HandCoins className="h-4 w-4" />, show: perm("settlements.view") },
         { id: "myProfile", label: "Mi perfil", icon: <Users className="h-4 w-4" />, show: perm("profile.edit") },
         { id: "myAvailability", label: "Mi disponibilidad", icon: <Clock className="h-4 w-4" />, show: perm("schedule.manageOwn") },
+        { id: "myCalendar", label: "Mi calendario", icon: <CalendarDays className="h-4 w-4" />, show: true },
         { id: "notifications", label: "Notificaciones", icon: <Bell className="h-4 w-4" />, show: true },
       ];
   const visible = items.filter((i) => i.show);

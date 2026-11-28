@@ -27,7 +27,8 @@ type CollKey =
   | "barbers" | "services" | "appointments" | "payments" | "commissionRules" | "commissions"
   | "adjustments" | "settlements" | "expenses" | "auditLogs" | "notifications" | "posts" | "comments"
   // 2.0
-  | "clients" | "rewards" | "promos" | "membershipPlans" | "memberships" | "products" | "campaigns";
+  | "clients" | "rewards" | "promos" | "membershipPlans" | "memberships" | "products" | "campaigns"
+  | "timeBlocks";
 
 const COLLECTIONS: Array<{ key: CollKey; union: boolean }> = [
   // union: mezclar por id (nunca perder una reserva hecha en otro dispositivo)
@@ -50,6 +51,7 @@ const COLLECTIONS: Array<{ key: CollKey; union: boolean }> = [
   { key: "memberships", union: true },
   { key: "products", union: true },
   { key: "campaigns", union: true },
+  { key: "timeBlocks", union: true }, // 2.0: bloqueos de horas — union: nunca se pierden entre dispositivos
   // reemplazo: el dueño edita el catálogo/equipo en un solo lugar a la vez
   { key: "barbers", union: false },
   { key: "services", union: false },
