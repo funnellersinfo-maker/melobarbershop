@@ -24,7 +24,7 @@ import {
 import {
   Sparkles, CalendarDays, History as HistoryIcon, Gift, ShoppingBag, Star, X,
   CheckCircle2, ChevronLeft, ChevronRight, Sun, Moon, LogOut, Bell,
-  Crown, Scissors, Plus, Minus, ArrowRight, Wallet,
+  Crown, Scissors, Plus, Minus, ArrowRight, Wallet, Phone,
 } from "lucide-react";
 
 // ============================================================ tema
@@ -375,7 +375,17 @@ function derivedFooterHoursClient(): string[] {
   return effectiveFooterHours();
 }
 
-// ============================================================ B. RESERVAS
+// ============================================================ B. RESERVAS (gamificada)
+// Pasos numerados con feedback visual claro en cada uno; al confirmar se
+// abre WhatsApp con el resumen de la reserva para el número ÚNICO de la
+// barbería (321 367 2594). Si algo no está disponible, el motivo se dice
+// claro (día cerrado, barbero sin ese servicio, fuera de horario…).
+
+function bookingWhatsappLink(msg: string): string {
+  const num = getAdminData().site.footerWhatsapp.replace(/\D/g, "");
+  return `https://wa.me/${num}?text=${encodeURIComponent(msg)}`;
+}
+
 function ClientBooking({ client, dark }: { client: Client; dark: boolean }) {
   const tick = useMeloDB();
   const db = getDB();
@@ -386,7 +396,10 @@ function ClientBooking({ client, dark }: { client: Client; dark: boolean }) {
   const [date, setDate] = useState(dateKeyInBogota(new Date()));
   const [time, setTime] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null); // código de cita
+  const [waMsg, setWaMsg] = useState<string | null>(null); // mensaje listo para WhatsApp
   const card = dark ? "border-brass/20 bg-white/5" : "border-ink/10 bg-white";
+  const service = services.find((s) => s.id === serviceId) ?? null;
+  const chosenBarber = barbers.find((b) => b.id === barberChoice) ?? null;
 
   // días próximos (21) — se reevalúan en vivo
   const days = useMemo(() => {
@@ -398,19 +411,42 @@ function ClientBooking({ client, dark }: { client: Client; dark: boolean }) {
     });
   }, [tick]);
 
-  const slots = useMemo<Array<{ time: string; startMin: number }>>(() => {
+  const slots = useMemo<Array<{ time: string; startMin: number; barbers: string[] }>>(() => {
     if (!serviceId) return [];
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { slotsForService } = require("@/lib/engines/booking") as typeof import("@/lib/engines/booking");
     return slotsForService(getDB(), serviceId, date, barberChoice);
   }, [serviceId, date, barberChoice, tick]);
 
+  // ---- diagnóstico del porqué de "sin horas": motivo claro para el cliente ----
+  const noSlotsReason = useMemo(() => {
+    if (!serviceId || slots.length > 0) return null;
+    const db2 = getDB();
+    if ((db2.blockedDates ?? {})[date]) return "Ese día la barbería está cerrada. Elige otro día.";
+    const dow = new Date(`${date}T12:00:00-05:00`).getDay();
+    if (barberChoice === "ANY") {
+      const alguno = barbers.some(
+        (b) => (db2.barberServices[`${b.id}:${serviceId}`] ?? false) &&
+          (db2.availability[b.id] ?? []).some((w) => w.dayOfWeek === dow && w.active)
+      );
+      if (barbers.length > 0 && !alguno) return "Ese día de la semana ningún barbero atiende. Prueba otro día.";
+    } else {
+      const autorizado = db2.barberServices[`${barberChoice}:${serviceId}`] ?? false;
+      if (!autorizado) return `${chosenBarber?.name ?? "Ese barbero"} no atiende ese servicio. Elige otro barbero o «Cualquiera».`;
+      const tieneVentana = (db2.availability[barberChoice] ?? []).some((w) => w.dayOfWeek === dow && w.active);
+      if (!tieneVentana) return `${chosenBarber?.name ?? "Ese barbero"} no atiende ese día de la semana. Prueba otro día o «Cualquiera».`;
+    }
+    const hoyK = dateKeyInBogota(new Date());
+    if (date === hoyK) return "Hoy ya no quedan horas disponibles con esa antelación. Elige otro día.";
+    return "Ese día quedó lleno o con horas bloqueadas. Prueba otro día o barbero.";
+  }, [serviceId, slots.length, date, barberChoice, tick, barbers, chosenBarber]);
+
   function confirm() {
     if (!serviceId || !time) return;
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { createAppointment } = require("@/lib/engines/booking") as typeof import("@/lib/engines/booking");
     try {
-      const service = db.services.find((s) => s.id === serviceId)!;
+      const svc = db.services.find((s) => s.id === serviceId)!;
       const appt = createAppointment({
         barberId: barberChoice,
         serviceId,
@@ -422,6 +458,22 @@ function ClientBooking({ client, dark }: { client: Client; dark: boolean }) {
         origin: "PUBLIC",
         createdByName: "App cliente",
       });
+      // mensaje de la reserva para el ÚNICO WhatsApp de la barbería
+      const d = new Date(`${date}T12:00:00-05:00`);
+      const fecha = `${DIAS_CORTOS[(d.getDay() + 6) % 7]} ${d.getDate()} de ${MESES_CORTOS[d.getMonth()]}`;
+      const barbero = barberChoice === "ANY" ? "Cualquier barbero disponible" : (chosenBarber?.name ?? "—");
+      setWaMsg(
+        `MELO BARBERSHOP 💈\n` +
+        `Nueva reserva confirmada ✅\n\n` +
+        `👤 Cliente: ${client.firstName} ${client.lastName}`.trim() + `\n` +
+        `📱 Teléfono: ${client.phone}\n` +
+        `💈 Servicio: ${svc.name} (${svc.durationMin} min · ${cop(svc.price)})\n` +
+        `👨‍🔧 Barbero: ${barbero}\n` +
+        `📅 Día: ${fecha}\n` +
+        `⏰ Hora: ${time}\n` +
+        `🔑 Código de cita: ${appt.code}\n\n` +
+        `(Reserva creada desde la app del cliente)`
+      );
       setDone(appt.code);
     } catch (e) {
       setDone("ERR:" + (e as Error).message);
@@ -443,84 +495,129 @@ function ClientBooking({ client, dark }: { client: Client; dark: boolean }) {
             <CheckCircle2 className="mx-auto h-12 w-12 text-brass" />
             <h2 className="mt-2 font-display text-lg font-bold">¡Cita agendada!</h2>
             <p className="mt-1 text-xs opacity-70">Tu código: <b className="font-display tracking-widest">{done}</b></p>
-            <p className="mt-1 text-xs opacity-60">Te esperamos puntual. La verás en tu historial.</p>
+            <p className="mt-1 text-xs opacity-60">
+              {service?.name} · {chosenBarber?.name ?? "cualquier barbero"} · {time}
+            </p>
+            {/* confirmar también por WhatsApp al número único de la barbería */}
+            {waMsg ? (
+              <a href={bookingWhatsappLink(waMsg)} target="_blank" rel="noopener noreferrer"
+                className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#25D366] font-semibold text-white transition active:scale-[0.98]">
+                <Phone className="h-5 w-5" /> Enviar confirmación por WhatsApp
+              </a>
+            ) : null}
+            <p className="mt-2 text-[10px] opacity-50">Se abre tu WhatsApp con el resumen de la cita ya escrito, listo para enviar.</p>
           </>
         )}
-        <Button className="mt-5 bg-brass text-[#15100c] hover:bg-brass/90" onClick={() => { setDone(null); setTime(null); }}>
+        <Button className="mt-5 bg-brass text-[#15100c] hover:bg-brass/90" onClick={() => { setDone(null); setTime(null); setWaMsg(null); }}>
           {err ? "Intentar de nuevo" : "Reservar otra"}
         </Button>
       </div>
     );
   }
 
+  // barra de progreso gamificada: cuántos pasos van
+  const stepsDone = [!!serviceId, barberChoice !== null, !!date, !!time].filter(Boolean).length;
+
   return (
     <div className="space-y-4 pb-8">
       <h1 className="font-display text-xl font-bold">Reservar cita</h1>
 
+      {/* progreso */}
+      <div className="flex items-center gap-1">
+        {["Servicio", "Barbero", "Día", "Hora"].map((label, i) => (
+          <div key={label} className="flex-1">
+            <div className={cn("h-1.5 rounded-full", i < stepsDone ? "bg-brass" : dark ? "bg-white/10" : "bg-ink/10")} />
+            <div className={cn("mt-1 text-center text-[9px] font-semibold uppercase tracking-wider", i < stepsDone ? "text-brass" : "opacity-40")}>{label}</div>
+          </div>
+        ))}
+      </div>
+
       {/* 1. servicio */}
       <div>
-        <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">Servicio</div>
-        <div className="grid grid-cols-2 gap-2">
-          {services.map((s) => (
-            <button key={s.id} onClick={() => { setServiceId(s.id); setTime(null); }}
-              className={cn("rounded-2xl border p-3 text-left transition active:scale-[0.97]",
-                serviceId === s.id ? "border-brass bg-brass/15" : card)}>
-              <div className="text-xs font-semibold leading-tight">{s.name}</div>
-              <div className="mt-1 text-[10px] opacity-60">{s.durationMin} min</div>
-              <div className="mt-0.5 font-display text-sm font-bold text-brass">{cop(s.price)}</div>
-            </button>
-          ))}
+        <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">
+          <span className="mr-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-brass text-[9px] font-bold text-[#15100c]">1</span>
+          Elige tu servicio
         </div>
+        {services.length === 0 ? (
+          <div className={cn("rounded-2xl border border-dashed p-4 text-center text-xs opacity-70", dark ? "border-brass/20" : "border-ink/15")}>
+            No hay servicios activos ahora mismo. Escríbenos por WhatsApp y te agendamos manualmente.
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2">
+            {services.map((s) => (
+              <button key={s.id} onClick={() => { setServiceId(s.id); setTime(null); }}
+                className={cn("rounded-2xl border p-3 text-left transition active:scale-[0.97]",
+                  serviceId === s.id ? "border-brass bg-brass/15 ring-1 ring-brass" : card)}>
+                <div className="text-xs font-semibold leading-tight">{s.name} {serviceId === s.id ? "✓" : ""}</div>
+                <div className="mt-1 text-[10px] opacity-60">{s.durationMin} min</div>
+                <div className="mt-0.5 font-display text-sm font-bold text-brass">{cop(s.price)}</div>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 2. barbero */}
-      <div>
-        <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">Barbero</div>
-        <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-          <button onClick={() => setBarberChoice("ANY")}
-            className={cn("shrink-0 rounded-2xl border px-4 py-3 text-xs font-medium transition active:scale-95",
-              barberChoice === "ANY" ? "border-brass bg-brass/15" : card)}>
-            Cualquiera
-          </button>
-          {barbers.map((b) => (
-            <button key={b.id} onClick={() => setBarberChoice(b.id)}
-              className={cn("flex shrink-0 items-center gap-2 rounded-2xl border px-3 py-2.5 transition active:scale-95",
-                barberChoice === b.id ? "border-brass bg-brass/15" : card)}>
-              {b.photo ? <img src={b.photo} alt={b.name} className="h-8 w-8 rounded-xl object-cover" />
-                : <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brass/20 font-display text-xs font-bold text-brass">{b.name.split(" ").map((w) => w[0]).slice(0, 2).join("")}</span>}
-              <span className="text-xs font-medium">{b.name}</span>
+      {serviceId ? (
+        <div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">
+            <span className="mr-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-brass text-[9px] font-bold text-[#15100c]">2</span>
+            Elige tu barbero
+          </div>
+          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+            <button onClick={() => setBarberChoice("ANY")}
+              className={cn("shrink-0 rounded-2xl border px-4 py-3 text-xs font-medium transition active:scale-95",
+                barberChoice === "ANY" ? "border-brass bg-brass/15 ring-1 ring-brass" : card)}>
+              Cualquiera
             </button>
-          ))}
+            {barbers.map((b) => (
+              <button key={b.id} onClick={() => setBarberChoice(b.id)}
+                className={cn("flex shrink-0 items-center gap-2 rounded-2xl border px-3 py-2.5 transition active:scale-95",
+                  barberChoice === b.id ? "border-brass bg-brass/15 ring-1 ring-brass" : card)}>
+                {b.photo ? <img src={b.photo} alt={b.name} className="h-8 w-8 rounded-xl object-cover" />
+                  : <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brass/20 font-display text-xs font-bold text-brass">{b.name.split(" ").map((w) => w[0]).slice(0, 2).join("")}</span>}
+                <span className="text-xs font-medium">{b.name}</span>
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* 3. día */}
-      <div>
-        <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">Día</div>
-        <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-          {days.map((key) => {
-            const d = new Date(`${key}T12:00:00-05:00`);
-            const p = partsInBogota(d);
-            return (
-              <button key={key} onClick={() => { setDate(key); setTime(null); }}
-                className={cn("flex w-14 shrink-0 flex-col items-center rounded-2xl border py-2 transition active:scale-95",
-                  date === key ? "border-brass bg-brass/15" : card)}>
-                <span className="text-[9px] uppercase opacity-60">{DIAS_CORTOS[p.dow]}</span>
-                <span className="font-display text-lg font-bold">{p.day}</span>
-                <span className="text-[9px] opacity-60">{MESES_CORTOS[p.month - 1]}</span>
-              </button>
-            );
-          })}
+      {serviceId ? (
+        <div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">
+            <span className="mr-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-brass text-[9px] font-bold text-[#15100c]">3</span>
+            Elige el día
+          </div>
+          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+            {days.map((key) => {
+              const d = new Date(`${key}T12:00:00-05:00`);
+              const p = partsInBogota(d);
+              return (
+                <button key={key} onClick={() => { setDate(key); setTime(null); }}
+                  className={cn("flex w-14 shrink-0 flex-col items-center rounded-2xl border py-2 transition active:scale-95",
+                    date === key ? "border-brass bg-brass/15 ring-1 ring-brass" : card)}>
+                  <span className="text-[9px] uppercase opacity-60">{DIAS_CORTOS[p.dow]}</span>
+                  <span className="font-display text-lg font-bold">{p.day}</span>
+                  <span className="text-[9px] opacity-60">{MESES_CORTOS[p.month - 1]}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* 4. hora */}
       {serviceId ? (
         <div>
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">Hora</div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wider opacity-60">
+            <span className="mr-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-brass text-[9px] font-bold text-[#15100c]">4</span>
+            Elige la hora
+          </div>
           {slots.length === 0 ? (
-            <div className={cn("rounded-2xl border border-dashed p-4 text-center text-xs opacity-60", dark ? "border-brass/20" : "border-ink/15")}>
-              No hay horas libres ese día con ese barbero. Prueba otro día o barbero.
+            <div className={cn("rounded-2xl border border-dashed p-4 text-center text-xs opacity-70", dark ? "border-brass/20" : "border-ink/15")}>
+              {noSlotsReason ?? "No hay horas libres ese día con ese barbero. Prueba otro día o barbero."}
             </div>
           ) : (
             <div className="grid grid-cols-4 gap-2">
@@ -537,6 +634,13 @@ function ClientBooking({ client, dark }: { client: Client; dark: boolean }) {
       ) : null}
 
       {/* confirmar */}
+      {serviceId && time ? (
+        <div className={cn("rounded-2xl border p-3 text-xs", dark ? "border-brass/25 bg-white/5" : "border-ink/10 bg-white")}>
+          <div className="flex items-center justify-between opacity-70"><span>Servicio</span><b>{service?.name}</b></div>
+          <div className="flex items-center justify-between opacity-70"><span>Barbero</span><b>{chosenBarber?.name ?? "Cualquiera"}</b></div>
+          <div className="flex items-center justify-between opacity-70"><span>Cuándo</span><b>{date} · {time}</b></div>
+        </div>
+      ) : null}
       <Button className="h-12 w-full bg-brass text-[#15100c] hover:bg-brass/90 disabled:opacity-40"
         disabled={!serviceId || !time} onClick={confirm}>
         Confirmar mi cita <ArrowRight className="ml-1 h-4 w-4" />
