@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { getDB, getSession, setSession, getAdminData, isOwnerPremium, ownerAutoXP, mutateDB, type SessionUser } from "@/lib/store";
+import { smartTick } from "@/lib/engines/smart";
 import { BrandLockup, PoleStripe, Logo } from "@/components/melo/ui";
 import { AiAssistant } from "@/components/melo/AiAssistant";
 import { LEVELS, barberLevel } from "@/components/melo/Dashboards";
@@ -46,6 +47,37 @@ export function AppShell({
     const h = () => force((n) => n + 1);
     window.addEventListener("melo:db-changed", h);
     return () => { clearInterval(t); window.removeEventListener("melo:db-changed", h); };
+  }, []);
+
+  // ── 2.2 cerebro de la agenda (tiempo real) ──────────────────────────────
+  // La plataforma se autocorrige mientras este panel está abierto: cita vencida
+  // → NO_SHOW; X min antes de cada cita → recordatorio al barbero. Idempotente
+  // (sellos), corre cada 30 s, al volver a primer plano y tras cada sync.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let alive = true;
+    const run = () => {
+      if (!alive || document.visibilityState === "hidden") return;
+      try {
+        const r = smartTick();
+        if (r.autoNoShow.length > 0 || r.reminders.length > 0) {
+          // algo cambió de verdad: avisar a las vistas para que se refresquen
+          window.dispatchEvent(new CustomEvent("melo:db-changed"));
+        }
+      } catch (ex) {
+        console.error("[melo] cerebro de agenda falló:", ex);
+      }
+    };
+    run(); // ciclo inmediato al abrir el panel
+    const t = window.setInterval(run, 30_000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") run();
+    });
+    window.addEventListener("melo:db-changed", () => { window.setTimeout(run, 50); });
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
   }, []);
 
   const db = getDB();

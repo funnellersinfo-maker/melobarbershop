@@ -164,6 +164,40 @@ export function SettingsView() {
             <p className="text-xs text-ink-soft">Con cuánta anticipación se puede reservar para el mismo día.</p>
           </div>
         </div>
+
+        {/* 2.2 — auto-anulación inteligente de citas vencidas */}
+        <div className="mt-4 rounded-xl border border-brass/40 bg-brass/5 p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-brass-dark" />
+                <Label>Auto-anulación de citas vencidas (tiempo real)</Label>
+              </div>
+              <p className="mt-1 max-w-lg text-xs text-ink-soft">
+                La plataforma se autocorrige sola: si una cita no inicia dentro de la gracia tras su hora, cambia a
+                <span className="font-semibold text-ink"> NO_SHOW </span>
+                y libera la agenda — sin que nadie la cancele a mano. También cierra servicios que quedaron abiertos. Funciona mientras cualquier panel esté abierto y el cambio se sincroniza a todos los dispositivos.
+              </p>
+            </div>
+            <Switch
+              checked={bookingCfg.autoNoShow}
+              onCheckedChange={(v) => setB("autoNoShow", v)}
+              aria-label="Auto-anulación de citas vencidas"
+            />
+          </div>
+          <div className="mt-3 grid gap-1 sm:max-w-xs">
+            <Label>Minutos de gracia antes de anular</Label>
+            <Select value={String(bookingCfg.autoNoShowGraceMin)} onValueChange={(v) => setB("autoNoShowGraceMin", Number(v))} disabled={!bookingCfg.autoNoShow}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {[10, 15, 20, 30, 45, 60, 120, 240].map((m) => (
+                  <SelectItem key={m} value={String(m)}>{m === 240 ? "4 horas" : `${m} minutos`}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-ink-soft">Ej: con 30 min, una cita de las 14:00 que no inició a las 14:31 se anula sola.</p>
+          </div>
+        </div>
         <div className="mt-4 rounded-xl border border-ink/10 bg-cream p-4">
           <Label>Duración de los servicios</Label>
           <p className="mb-2 text-xs text-ink-soft">La duración define hasta dónde llega cada cita y qué horas quedan libres después. Se edita por servicio en Catálogo.</p>

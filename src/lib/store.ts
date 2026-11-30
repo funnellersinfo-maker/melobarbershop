@@ -25,6 +25,9 @@ export type Barber = {
   phone: string | null;
   specialty: string;
   permissions: Record<string, boolean>;
+  /** 2.2: minutos ANTES de cada cita para recibir el recordatorio (el barbero
+   *  lo elige en su perfil). Sin valor = 15 min por defecto. */
+  reminderLeadMin?: number;
   createdAt: string;
 };
 
@@ -61,6 +64,9 @@ export type Appointment = {
   completedAt: string | null;
   updatedAt?: string; // sello de la última mutación (para sincronizar con otros dispositivos)
   visitCounted?: boolean; // 2.0: la visita ya sumó a fidelización (dedupe exacto)
+  /** 2.2: momento en que se envió el recordatorio anticipado de esta cita
+   *  (para no repetirlo en cada ciclo del cerebro). */
+  reminderSentAt?: string | null;
   createdAt: string;
 };
 
@@ -638,10 +644,14 @@ export type NotifConfig = {
 export type BookingConfig = {
   slotStepMin: number; // intervalo entre cortes: cada cuántos minutos puede empezar una cita (5–60)
   minLeadMin: number; // anticipación mínima para reservar el mismo día (0–240)
+  /** 2.2: auto-anulación de citas vencidas. Si el servicio no empezó dentro
+   *  de los minutos de gracia tras su hora, la cita pasa a NO_SHOW sola. */
+  autoNoShow: boolean; // encendido por defecto: la plataforma se autocorrige
+  autoNoShowGraceMin: number; // 10–240 minutos de tolerancia antes de anular
 };
 
 export function defaultBookingConfig(): BookingConfig {
-  return { slotStepMin: 15, minLeadMin: 15 };
+  return { slotStepMin: 15, minLeadMin: 15, autoNoShow: true, autoNoShowGraceMin: 30 };
 }
 
 export function sanitizeBookingConfig(c: Partial<BookingConfig> | undefined | null): BookingConfig {
@@ -649,9 +659,13 @@ export function sanitizeBookingConfig(c: Partial<BookingConfig> | undefined | nu
   if (!c) return d;
   const step = Math.round(Number(c.slotStepMin));
   const lead = Math.round(Number(c.minLeadMin));
+  const grace = Math.round(Number(c.autoNoShowGraceMin));
   return {
     slotStepMin: Number.isFinite(step) && step >= 5 && step <= 60 ? step : d.slotStepMin,
     minLeadMin: Number.isFinite(lead) && lead >= 0 && lead <= 240 ? lead : d.minLeadMin,
+    // instalaciones viejas sin el campo: encendido con gracia por defecto (30)
+    autoNoShow: c.autoNoShow === undefined ? true : !!c.autoNoShow,
+    autoNoShowGraceMin: Number.isFinite(grace) && grace >= 10 && grace <= 240 ? grace : d.autoNoShowGraceMin,
   };
 }
 

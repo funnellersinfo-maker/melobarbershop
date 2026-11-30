@@ -434,6 +434,68 @@ export function MyProfileView({ user }: { user: SessionUser }) {
       ) : (
         <BarberProfileEditor barber={barber} onChanged={() => setTick((n) => n + 1)} />
       )}
+
+      {/* 2.2 — recordatorios: cada barbero elige con cuánta anticipación
+          quiere que le avisen antes de CADA servicio. Siempre disponible: es
+          su preferencia personal, no un permiso del dueño. */}
+      <ReminderLeadPicker barber={barber} onChanged={() => setTick((n) => n + 1)} />
+    </div>
+  );
+}
+
+const REMINDER_OPTIONS = [5, 10, 15, 20, 30, 45, 60, 120];
+
+function ReminderLeadPicker({ barber, onChanged }: { barber: ReturnType<typeof getDB>["barbers"][number]; onChanged: () => void }) {
+  const [, local] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const { toast } = useToast();
+  const lead = barber.reminderLeadMin && barber.reminderLeadMin >= 5 ? barber.reminderLeadMin : 15;
+
+  function pick(min: number) {
+    setSaving(true);
+    try {
+      mutateDB((d) => {
+        const b = d.barbers.find((x) => x.id === barber.id);
+        if (b) b.reminderLeadMin = min;
+      });
+      toast({
+        title: "Recordatorio actualizado",
+        description: `Te avisaremos ${min} minutos antes de cada servicio: llega a la campana y (con el permiso del dispositivo) como notificación del sistema.`,
+      });
+      onChanged();
+      local((n) => n + 1);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="mt-6 rounded-3xl border border-brass/30 bg-ivory p-5 shadow-sm">
+      <div className="mb-1 flex items-center gap-2">
+        <BellRing className="h-5 w-5 text-brass-dark" />
+        <h3 className="font-display text-lg font-bold">Recordatorio de tus citas</h3>
+      </div>
+      <p className="mb-4 text-sm text-ink-soft">
+        El sistema te avisa siempre antes de cada servicio, con la anticipación que tú elijas. Elige tus minutos:
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {REMINDER_OPTIONS.map((min) => (
+          <Button
+            key={min}
+            size="sm"
+            variant={lead === min ? "default" : "outline"}
+            disabled={saving}
+            onClick={() => pick(min)}
+            className={lead === min ? "bg-brass text-ink hover:bg-brass/90" : "border-brass/40 text-brass-dark hover:bg-brass/10"}
+          >
+            {min >= 60 ? `${min / 60} h` : `${min} min`}
+          </Button>
+        ))}
+      </div>
+      <div className="mt-3 flex items-center gap-2 text-xs text-ink-soft">
+        <Smartphone className="h-3.5 w-3.5" />
+        Para que suene aunque estés en otra app: activa las notificaciones del dispositivo arriba en esta misma sección.
+      </div>
     </div>
   );
 }
