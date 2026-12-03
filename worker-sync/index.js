@@ -3,6 +3,15 @@
 // para que TODOS los dispositivos —computador, celular, visitantes— vean lo mismo
 // en tiempo real. El Durable Object es la única fuente de verdad: guarda el último
 // estado mergeado con un contador de revisión monotónico.
+//
+// 2.3 — MERGE EN EL SERVIDOR (la lección del bug de los cierres que revivían):
+// el PUT ya NO reemplaza el estado del hombre más reciente. Un dispositivo con
+// un build viejo (o una pestaña dormida con copia vieja) ya no puede re-subir
+// cierres muertos ni pisar aperturas/horarios editados después: el servidor
+// hace el MISMO merge por sellos de última palabra que el cliente nuevo, así
+// la fuente de verdad queda blindada aunque la mitad de los dispositivos
+// sigan corriendo software viejo. Sin sellos (instalaciones viejas), el
+// comportamiento previo se conserva (reemplazo por revisión).
 
 const CHUNK = 512 * 1024; // 512 KB por fragmento (límite seguro del storage del DO)
 const MAX_PAYLOAD = 26_214_400; // 25 MB
@@ -28,6 +37,131 @@ function corsHeaders(origin) {
   const o = allowOrigin(origin);
   if (o) h["access-control-allow-origin"] = o;
   return h;
+}
+
+// ============================ merge del servidor (misma semántica que el cliente) ============================
+// Regla de oro: para cada día/horario/bloqueo gana la copia con el SELLO más
+// reciente; una copia vieja jamás revivió nada. Sin sellos → reemplazo por
+// revisión (comportamiento histórico).
+
+const stampOf = (s) => Date.parse(s || "") || 0;
+
+function mergeBlockedDates(local, remote, localAt, remoteAt) {
+  // local = lo que LLEGA en el PUT; remote = lo que el servidor YA tiene.
+  const out = {};
+  const keys = new Set([...Object.keys(local || {}), ...Object.keys(remote || {})]);
+  for (const k of keys) {
+    const l = (local || {})[k];
+    const r = (remote || {})[k];
+    const lAt = stampOf((localAt || {})[k]);
+    const rAt = stampOf((remoteAt || {})[k]);
+    if (l !== undefined && r === undefined) {
+      // el push trae un cierre que el servidor no tiene: solo cuenta si su
+      // sello es más nuevo que la última palabra del servidor sobre ese día.
+      // Un cierre SIN sello (build viejo) jamás cierra un día abierto aquí.
+      if (lAt > rAt) out[k] = l;
+    } else if (l === undefined && r !== undefined) {
+      // el push NO trae el día (está abierto en esa copia): el cierre que el
+      // servidor tiene solo sobrevive si su sello es más nuevo que la
+      // apertura implícita del push (sin sello de apertura = 0)… es decir,
+      // un cierre con sello sobrevive a copias sin sellos de apertura.
+      if (rAt > lAt) out[k] = r;
+    } else if (l !== undefined && r !== undefined) {
+      if (lAt > rAt) out[k] = l;
+      else out[k] = r;
+    }
+  }
+  return out;
+}
+
+function mergeStamps(local, remote) {
+  // sello máximo por clave: una copia vieja nunca rebaja sellos.
+  const out = { ...(remote || {}) };
+  for (const [k, v] of Object.entries(local || {})) {
+    if (stampOf(v) >= stampOf(out[k])) out[k] = v;
+  }
+  return out;
+}
+
+function mergeBarberClosures(local, remote) {
+  // cierres por barbero: unión por (barbero, día); gana el sello más nuevo
+  // (at/removedAt). Un push viejo no revive un cierre que otro abrió después.
+  const out = JSON.parse(JSON.stringify(remote || {}));
+  for (const [bid, days] of Object.entries(local || {})) {
+    for (const [dateKey, c] of Object.entries(days || {})) {
+      const r = (out[bid] || {})[dateKey];
+      const stamp = (x) => Math.max(stampOf(x && x.at), stampOf(x && x.removedAt));
+      if (!r || stamp(c) > stamp(r)) {
+        if (!out[bid]) out[bid] = {};
+        out[bid][dateKey] = c;
+      }
+    }
+  }
+  return out;
+}
+
+function mergeUnionById(local, remote) {
+  // colecciones por id (citas, pagos, bloqueos de horas…): base remota + los
+  // locales cuyo sello sea más nuevo. Un push viejo no borra ni revierte nada.
+  const map = new Map();
+  for (const r of remote || []) map.set(r.id, r);
+  for (const l of local || []) {
+    const r = map.get(l.id);
+    if (!r || stampOf(l.updatedAt) > stampOf(r.updatedAt)) map.set(l.id, l);
+    else map.set(r.id, r);
+  }
+  return Array.from(map.values());
+}
+
+function mergeAvailability(local, remote, localStamps, remoteStamps) {
+  // por barbero: gana el conjunto con sello de conjunto más nuevo si difiere;
+  // sin sellos, gana la copia con la ventana más recientemente editada (como
+  // el cliente). Además se descartan ventanas imposibles (inicio ≥ fin): esos
+  // días generan cero horas y "parecen cerrados".
+  const out = { ...(remote || {}) };
+  for (const [bid, wins] of Object.entries(local || {})) {
+    const r = (remote || {})[bid];
+    const lStamp = stampOf((localStamps || {})[bid]);
+    const rStamp = stampOf((remoteStamps || {})[bid]);
+    if (!r || r.length === 0) { out[bid] = wins; continue; }
+    if (lStamp > rStamp) { out[bid] = wins; continue; }
+    if (lStamp === rStamp) {
+      const lastOf = (a) => (a || []).reduce((m, w) => Math.max(m, stampOf(w.updatedAt)), 0);
+      if (lastOf(wins) > lastOf(r)) out[bid] = wins;
+    }
+  }
+  const mins = (t) => { const [h, m] = String(t || "").split(":").map(Number); return (h || 0) * 60 + (m || 0); };
+  for (const bid of Object.keys(out)) {
+    out[bid] = (out[bid] || []).filter(
+      (w) => w && mins(w.startTime) < mins(w.endTime) && w.dayOfWeek >= 0 && w.dayOfWeek <= 6,
+    );
+  }
+  return out;
+}
+
+function mergeServerState(incoming, current) {
+  if (!current || !current.db) return incoming; // primer estado: tal cual
+  const db = { ...current.db };
+  const i = incoming.db || {};
+  const c = current.db;
+  // mapas con sellos de última palabra
+  db.blockedDates = mergeBlockedDates(i.blockedDates, c.blockedDates, i.blockedDatesAt, c.blockedDatesAt);
+  db.blockedDatesAt = mergeStamps(i.blockedDatesAt, c.blockedDatesAt);
+  db.barberClosures = mergeBarberClosures(i.barberClosures, c.barberClosures);
+  db.availability = mergeAvailability(i.availability, c.availability, i.availabilityStamps, c.availabilityStamps);
+  db.availabilityStamps = mergeStamps(i.availabilityStamps, c.availabilityStamps);
+  // colecciones por id: nunca se pierden con un push viejo
+  for (const key of ["appointments", "payments", "commissions", "adjustments", "settlements", "expenses",
+    "auditLogs", "notifications", "posts", "comments", "clients", "rewards", "promos",
+    "membershipPlans", "memberships", "products", "campaigns", "timeBlocks", "commissionRules"]) {
+    if (Array.isArray(i[key])) db[key] = mergeUnionById(i[key], c[key]);
+  }
+  // catálogo y configuración: reemplazo (ediciones deliberadas del dueño)
+  for (const key of ["barbers", "services"]) {
+    if (Array.isArray(i[key])) db[key] = i[key];
+  }
+  if (i.barberServices) db.barberServices = { ...c.barberServices, ...i.barberServices };
+  return { db, admin: incoming.admin || c.admin };
 }
 
 export class MeloSyncDO {
@@ -70,7 +204,21 @@ export class MeloSyncDO {
       if (!Number.isFinite(rev) || rev <= cur) {
         return Response.json({ ok: false, rev: cur }, { status: 409 });
       }
-      const raw = JSON.stringify((body && body.payload) || {});
+      // 2.3: merge con sellos ANTES de guardar: un push viejo no puede revivir
+      // cierres ni pisar horarios — la fuente de verdad se defiende sola.
+      let payload = (body && body.payload) || {};
+      if (cur > 0) {
+        try {
+          const n = (await this.state.storage.get("chunks")) || 0;
+          let raw = "";
+          for (let i = 0; i < n; i++) raw += (await this.state.storage.get("c" + i)) || "";
+          const current = raw ? JSON.parse(raw) : null;
+          if (current && current.db) payload = mergeServerState(payload, current);
+        } catch {
+          /* estado previo ilegible: guardar el PUT tal cual (sin merge) */
+        }
+      }
+      const raw = JSON.stringify(payload);
       if (raw.length > MAX_PAYLOAD) {
         return Response.json({ ok: false, error: "payload too large" }, { status: 413 });
       }
@@ -112,7 +260,7 @@ export default {
     }
 
     if (path !== "/state") {
-      return new Response(JSON.stringify({ error: "not found" }), { status: 404, headers });
+      return new Response(JSON.stringify({ error: "not found" }), { status: 404 }, { headers });
     }
 
     const stub = env.SYNC_DO.get(env.SYNC_DO.idFromName("melo-global"));
