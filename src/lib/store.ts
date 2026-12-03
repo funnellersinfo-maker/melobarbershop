@@ -357,6 +357,11 @@ export type DB = {
   barbers: Barber[];
   services: Service[];
   availability: Record<string, Availability[]>;
+  /** Sello de la última edición del conjunto de ventanas de cada barbero
+   *  (2.2): si un barbero borra TODAS sus ventanas, el sello nuevo debe ganar
+   *  al conjunto viejo del servidor — sin este campo, el merge por ventanas
+   *  individuales revivía el conjunto anterior. */
+  availabilityStamps: Record<string, string>;
   barberServices: Record<string, boolean>; // `${barberId}:${serviceId}` -> autorizado
   appointments: Appointment[];
   payments: Payment[];
@@ -497,6 +502,7 @@ export function seedDB(): DB {
     barbers,
     services,
     availability: seedAvailability(),
+    availabilityStamps: {},
     barberServices,
     appointments: [],
     payments: [],
@@ -808,6 +814,9 @@ function writeJSONQuiet(key: string, value: unknown) {
   }
 }
 
+/** @internal solo para pruebas: fuerza relectura del almacenamiento. */
+export const __resetCache = () => { memDb = null; memAdmin = null; };
+
 let memDb: DB | null = null;
 let memAdmin: AdminData | null = null;
 
@@ -881,12 +890,42 @@ export function getDB(): DB {
       }
     }
     // ventanas sin sello (instalaciones viejas): sello neutro para que el merge
-    // por updatedAt las trate como base y no pisen ediciones nuevas de otros
+    // por updatedAt las trate como base y no pisen ediciones nueva de otros
     if (memDb.availability) {
       for (const wid of Object.keys(memDb.availability)) {
         for (const w of memDb.availability[wid]) {
           if (!w.updatedAt) w.updatedAt = "";
         }
+      }
+    }
+    if (!memDb.availabilityStamps) memDb = { ...memDb, availabilityStamps: {} };
+    // ---- autorreparación 2.2: ventanas imposibles (inicio ≥ fin) generan cero
+    // horas y hacen que el día "aparezca cerrado" aunque el dueño guardó
+    // horarios. Se descartan en CADA lectura fresca del almacenamiento (no en
+    // cada getDB desde caché: esto corre una vez por recarga) y se sella el
+    // conjunto para que la reparación propague y no reviva. Ventanas de 24h
+    // (00:00→24:00) sí son válidas: fin exclusivo.
+    {
+      const minutos = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + (m || 0); };
+      const saneadas: string[] = [];
+      for (const bid of Object.keys(memDb.availability ?? {})) {
+        const previas = memDb.availability[bid] ?? [];
+        const validas = previas.filter((w) => {
+          const ok = /^\d{1,2}:\d{2}$/.test(w.startTime) && /^\d{1,2}:\d{2}$/.test(w.endTime) && minutos(w.startTime) < minutos(w.endTime) && w.dayOfWeek >= 0 && w.dayOfWeek <= 6;
+          return ok;
+        });
+        if (validas.length !== previas.length) {
+          const now = new Date().toISOString();
+          memDb.availability[bid] = validas;
+          // sello del conjunto también actualizado: el estado saneado gana al
+          // conjunto roto que pueda estar en el servidor
+          memDb.availabilityStamps = { ...(memDb.availabilityStamps ?? {}), [bid]: now };
+          saneadas.push(`${(memDb.barbers.find((b) => b.id === bid)?.name ?? bid)}: ${previas.length - validas.length} ventana(s) inválida(s) descartada(s)`);
+        }
+      }
+      if (saneadas.length > 0) {
+        writeJSONQuiet(DB_KEY, memDb); // persistir la reparación ya mismo
+        try { console.warn("[melo] disponibilidad reparada:", saneadas.join(" · ")); } catch { /* SSR */ }
       }
     }
     // recompensas por defecto (5ª visita / 10ª visita) solo la primera vez
@@ -979,7 +1018,11 @@ export function getBookingConfig(): BookingConfig {
  */
 export function derivedFooterHours(): string[] {
   const db = getDB();
-  const dias: Array<[number, string]> = [[2, "Lunes"], [3, "Martes"], [4, "Miércoles"], [5, "Jueves"], [6, "Viernes"], [7, "Sábado"], [1, "Domingo"]];
+  // convención del resto del motor (getUTCDay): 0=domingo … 6=sábado.
+  // Antes este mapeo propio estaba desplazado un día (el horario del lunes
+  // aparecía como domingo en el pie — y el widget público y las reservas
+  // usaban la convención correcta: TODO debe hablar el mismo idioma).
+  const dias: Array<[number, string]> = [[1, "Lunes"], [2, "Martes"], [3, "Miércoles"], [4, "Jueves"], [5, "Viernes"], [6, "Sábado"], [0, "Domingo"]];
   const hoy = dateKeyInBogota(new Date());
   const lines: string[] = [];
   // horario efectivo por día: un día está abierto si algún barbero activo tiene ventana
@@ -997,7 +1040,7 @@ export function derivedFooterHours(): string[] {
     if (ventanas.length === 0) continue;
     // próximos días bloqueados con motivo: se anotan
     const bloqueadoProximo = Object.entries(db.blockedDates ?? {})
-      .filter(([k]) => k >= hoy && new Date(`${k}T12:00:00-05:00`).getDay() + 1 === dow)
+      .filter(([k]) => k >= hoy && new Date(`${k}T12:00:00-05:00`).getDay() === dow)
       .slice(0, 1);
     if (bloqueadoProximo.length) {
       lines.push(`${nombre}: cerrado (${bloqueadoProximo[0][1]})`);

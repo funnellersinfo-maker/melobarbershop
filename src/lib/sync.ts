@@ -149,6 +149,18 @@ function mergeBarberServices(local: DB["barberServices"], remote: DB["barberServ
   return { ...remote, ...local };
 }
 
+/** Sello máximo por clave entre dos lados: una copia vieja nunca rebaja el
+ *  sello de una edición más nueva (rebajarlo abría la puerta a resurrecciones). */
+function mergeMapStamps(local: Record<string, string>, remote: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = { ...remote };
+  for (const [k, at] of Object.entries(local)) {
+    const prev = Date.parse(out[k] ?? "") || 0;
+    const cur = Date.parse(at) || 0;
+    if (cur >= prev) out[k] = at;
+  }
+  return out;
+}
+
 function latestAdmin(local: AdminDataWithRev, remote: AdminDataWithRev): AdminData {
   return (local.__rev ?? 0) >= (remote.__rev ?? 0) ? local : remote;
 }
@@ -201,6 +213,20 @@ export function mergeStates(local: MergeSide, remote: MergeSide) {
   // disponibilidad: merge por barbero con sellos (arriba) — ya NO reemplazo por revisión,
   // así la edición de un barbero nunca es pisada por un cambio de catálogo del dueño
   db.availability = mergeAvailability(local.db.availability, remote.db.availability);
+  // sello de conjunto por barbero: si un barbero borró TODAS sus ventanas, su
+  // sello nuevo gana y el conjunto viejo del servidor NO revive (antes el merge
+  // por ventanas individuales resucitaba el horario eliminado).
+  db.availabilityStamps = mergeMapStamps(local.db.availabilityStamps ?? {}, remote.db.availabilityStamps ?? {});
+  for (const [bid] of Object.entries(db.availabilityStamps)) {
+    const lastLocal = Date.parse((local.db.availabilityStamps ?? {})[bid] ?? "") || 0;
+    const lastRemote = Date.parse((remote.db.availabilityStamps ?? {})[bid] ?? "") || 0;
+    const winner = lastLocal > lastRemote ? local : remote;
+    if ((winner.db.availability[bid] ?? []).length === 0) {
+      // el último en tocar el conjunto dejó CERO ventanas: queda vacío (sin
+      // revivir ventanas viejas) — el barbero no recibe citas porque así lo pidió
+      db.availability[bid] = [];
+    }
+  }
   db.barberServices = mergeBarberServices(local.db.barberServices, remote.db.barberServices);
   // días cerrados (barbería completa): desempate por SELLO de última edición —
   // una apertura hecha aquí nunca es revertida por una copia vieja del servidor
@@ -213,19 +239,49 @@ export function mergeStates(local: MergeSide, remote: MergeSide) {
   );
   db.blockedDatesAt = {
     ...(remote.db.blockedDatesAt ?? {}),
-    ...(local.db.blockedDatesAt ?? {}),
   };
+  // el sello de cada día es el MÁXIMO visto (local vs remoto): una copia vieja
+  // nunca pisa el sello de una edición más nueva hecha en otro dispositivo —
+  // pisarlo era lo que permitía que cierres muertos revivieran después.
+  for (const [k, at] of Object.entries(local.db.blockedDatesAt ?? {})) {
+    const prev = Date.parse(db.blockedDatesAt[k] ?? "") || 0;
+    const cur = Date.parse(at) || 0;
+    if (cur >= prev) db.blockedDatesAt[k] = at;
+  }
   // cierres de día por barbero (calendarios independientes): unión por sello
   db.barberClosures = mergeBarberClosures(local.db.barberClosures ?? {}, remote.db.barberClosures ?? {});
+  // sanitizar disponibilidad mezclada: ventanas imposibles (inicio ≥ fin)
+  // generan cero horas y pintan días como "cerrados". Se descartan ANTES de
+  // subir/persistir, así el estado sano viaja al servidor y a todos los
+  // dispositivos (el conjunto saneado queda sellado como última edición).
+  {
+    const minutos = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + (m || 0); };
+    for (const bid of Object.keys(db.availability ?? {})) {
+      const previas = db.availability[bid] ?? [];
+      const validas = previas.filter((w) =>
+        /^\d{1,2}:\d{2}$/.test(w.startTime) && /^\d{1,2}:\d{2}$/.test(w.endTime) &&
+        minutos(w.startTime) < minutos(w.endTime) && w.dayOfWeek >= 0 && w.dayOfWeek <= 6);
+      if (validas.length !== previas.length) {
+        const now = new Date().toISOString();
+        db.availability[bid] = validas;
+        db.availabilityStamps = { ...(db.availabilityStamps ?? {}), [bid]: now };
+      }
+    }
+  }
   const admin = latestAdmin(local.admin, remote.admin);
   return { db, admin };
 }
 
 /**
- * Mezcla dos mapas de días cerrados. Claves presentes en ambos: gana el lado
- * con la escritura más reciente (local si __wins). Claves en un solo lado: se
- * conservan siempre (cerrar un día en un dispositivo nunca se pierde por
- * sincronizar; abrirlo tampoco).
+ * Mezcla dos mapas de días cerrados. REGLA ÚNICA (2.2, sin excepciones):
+ * para cada día gana la copia con el SELLO MÁS RECIENTE (blockedDatesAt);
+ * sin sello cuenta como tiempo 0. La presencia del día en un lado u otro NO
+ * decide — solo el sello. Así:
+ *  · una copia vieja con el cierre JAMÁS revive un día que otro dispositivo
+ *    abrió después (sello de apertura más nuevo gana);
+ *  · un cierre legítimo hecho después de una apertura vuelve a cerrar
+ *    (su sello es el más nuevo);
+ *  · instalaciones sin sellos: desempate neutro por revisión (__wins).
  */
 function mergeBlockedDates(
   local: Record<string, string>,
@@ -234,27 +290,24 @@ function mergeBlockedDates(
   localAt: Record<string, string>,
   remoteAt: Record<string, string>,
 ): Record<string, string> {
-  // desempate por SELLO (blockedDatesAt), no por contenido: abrir un día
-  // (delete) es una edición con la última palabra — una copia vieja con el
-  // cierre no puede revivirlo. El sello también evita que cierres hechos
-  // queden borrados por pushes con copias viejas.
-  const out: Record<string, string> = { ...remote };
-  const stampOf = (k: string, m: Record<string, string>) => Date.parse(m[k] ?? "") || 0;
+  const out: Record<string, string> = {};
+  const stamp = (k: string, m: Record<string, string>) => Date.parse(m[k] ?? "") || 0;
   for (const k of new Set([...Object.keys(local), ...Object.keys(remote)])) {
     const l = local[k];
     const r = remote[k];
-    if (l === undefined && r === undefined) continue;
-    const lAt = stampOf(k, localAt);
-    const rAt = stampOf(k, remoteAt);
+    const lAt = stamp(k, localAt);
+    const rAt = stamp(k, remoteAt);
     if (l !== undefined && r === undefined) {
-      if (lAt >= rAt || !r && lAt > 0) out[k] = l; // cierre nuevo local: lo crea
-      else if (lAt === 0) out[k] = l; // instalación sin sellos: comportamiento previo
-      else delete out[k]; // la apertura remota más nueva gana
+      // cerrado aquí, abierto allá. El servidor ya resolvió ese día como
+      // ABIERTO: este cierre solo procede si es MÁS NUEVO que la última
+      // palabra del servidor (sello remoto). Un cierre sin sello de una copia
+      // vieja JAMÁS cierra un día que el servidor tiene abierto.
+      if (lAt > rAt) out[k] = l;
     } else if (l === undefined && r !== undefined) {
-      // el local no lo tiene: o nunca existió aquí, o lo ABRIÓN aquí. Solo se
-      // borra si este dispositivo tiene un sello de apertura MÁS NUEVO que el
-      // cierre remoto (la apertura fue hecha aquí); si no, el cierre remoto persiste
-      if (lAt > rAt) delete out[k];
+      // abierto aquí, cerrado allá: el cierre remoto solo persiste si es MÁS
+      // NUEVO que la apertura hecha aquí (rAt > lAt). Si aquí se abrió
+      // después (lAt > rAt) o sin sellos, el día queda ABIERTO.
+      if (rAt > lAt) out[k] = r;
     } else if (l !== undefined && r !== undefined) {
       if (lAt > rAt || (lAt === rAt && localWins)) out[k] = l;
       else out[k] = r;

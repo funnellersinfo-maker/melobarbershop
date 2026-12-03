@@ -2,7 +2,7 @@
 // Catálogo de servicios, Equipo (perfiles con foto, códigos, permisos) y auditoría.
 import { useEffect, useMemo, useState } from "react";
 import { cop } from "@/lib/money";
-import { DIAS, fmtDateMedium, timeHMInBogota } from "@/lib/time";
+import { DIAS, fmtDateMedium, timeHMInBogota, parseHM } from "@/lib/time";
 import {
   getDB, mutateDB, audit, cuid, barberAccessCode, barberReviewCode,
   type SessionUser, type Service, type Barber, type Availability,
@@ -582,6 +582,19 @@ export function AvailabilityEditor({ barberId, canEdit, note }: { barberId: stri
   async function save() {
     setBusy(true);
     try {
+      // 2.2: la ventana imposible (inicio ≥ fin) genera CERO horas en la
+      // agenda y hace que el día "aparezca cerrado" aunque el dueño guardó
+      // horarios. Se rechaza aquí mismo con mensaje claro — jamás se guarda.
+      const rotas = draft.filter((r) => r.active && !(parseHM(r.startTime) < parseHM(r.endTime)));
+      if (rotas.length > 0) {
+        toast({
+          title: "Hay ventanas con horas imposibles",
+          description: `Revisa: ${rotas.map((r) => `${DIAS[r.dayOfWeek]} ${r.startTime}–${r.endTime}`).join(", ")}. La hora de inicio debe ser menor que la de fin (ej. 10:00 → 21:00).`,
+          variant: "destructive",
+        });
+        return;
+      }
+      const sinVentanas = draft.every((r) => !r.active);
       const before = [...rows];
       const now = new Date().toISOString();
       mutateDB((d) => {
@@ -590,9 +603,16 @@ export function AvailabilityEditor({ barberId, canEdit, note }: { barberId: stri
         // ventanas también propagan (antes una copia vieja las revivía).
         // El estado active REAL de cada ventana es el que se guarda — sin forzar true.
         d.availability[barberId] = draft.map((r) => ({ ...r, updatedAt: now }));
+        // sello del conjunto (2.2): el borrado total también propaga y no revive
+        d.availabilityStamps = { ...(d.availabilityStamps ?? {}), [barberId]: now };
       });
       audit("AVAILABILITY", barberId, "UPDATE", "Propietario", before, draft);
-      toast({ title: "Disponibilidad guardada", description: "Los nuevos horarios aplican para futuras reservas." });
+      toast({
+        title: "Disponibilidad guardada",
+        description: sinVentanas
+          ? "Guardado: sin ventanas activas, este barbero no recibirá citas hasta que actives al menos una."
+          : "Los nuevos horarios aplican ya para nuevas reservas y se reflejan en la página de agendar.",
+      });
       setDirty(false);
       setTick((n) => n + 1);
     } finally {
