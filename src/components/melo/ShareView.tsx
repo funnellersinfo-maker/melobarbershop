@@ -72,7 +72,7 @@ export function ShareView() {
         ) : (
           <div className="space-y-6">
             {barbers.map((b) => {
-              const reviews = db.comments.filter((c) => c.barberId === b.id && c.postId === null && !c.hidden && c.rating);
+              const reviews = db.comments.filter((c) => c.barberId === b.id && c.postId === null && !c.hidden && !c.removedAt && c.rating);
               const avg = reviews.length ? reviews.reduce((s, c) => s + (c.rating ?? 0), 0) / reviews.length : 0;
               return (
                 <div key={b.id} className="rounded-3xl border border-ink/10 bg-ivory p-5 shadow-sm">

@@ -430,7 +430,7 @@ function HeroMediaBlock() {
 function BarberPublicProfile({ barber, onBack }: { barber: Barber; onBack: () => void }) {
   const [, force] = useState(0);
   const db = getDB();
-  const posts = db.posts.filter((p) => p.barberId === barber.id && !p.hidden);
+  const posts = db.posts.filter((p) => p.barberId === barber.id && !p.hidden && !p.removedAt);
   const reviews = db.comments.filter((c) => c.barberId === barber.id && c.postId === null && !c.hidden && c.rating);
   const avg = reviews.length ? reviews.reduce((s, c) => s + (c.rating ?? 0), 0) / reviews.length : 0;
   const stars = avg ? Math.round(avg * 10) / 10 : 0;
@@ -991,7 +991,7 @@ export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; 
                 {barbers.map((b) => {
                   const reviews = db.comments.filter((c) => c.barberId === b.id && c.postId === null && !c.hidden && c.rating);
                   const avg = reviews.length ? reviews.reduce((s, c) => s + (c.rating ?? 0), 0) / reviews.length : 0;
-                  const postsCount = db.posts.filter((p) => p.barberId === b.id && !p.hidden).length;
+                  const postsCount = db.posts.filter((p) => p.barberId === b.id && !p.hidden && !p.removedAt).length;
                   return (
                     <button
                       key={b.id}

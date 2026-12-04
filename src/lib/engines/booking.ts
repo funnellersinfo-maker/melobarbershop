@@ -582,7 +582,7 @@ export function blockDay(dateKey: string, motivo: string, actorName: string): { 
     const before = { ...a };
     mutateDB((d) => {
       const x = d.appointments.find((y) => y.id === a.id);
-      if (x) { x.status = "CANCELLED"; x.cancelReason = `Día cerrado: ${motivo}`; }
+      if (x) { x.status = "CANCELLED"; x.cancelReason = `Día cerrado: ${motivo}`; x.updatedAt = new Date().toISOString(); } // sello: sin esto la cita REVIVE como reservada al sincronizar
     });
     audit("APPOINTMENT", a.id, "STATUS_CANCELLED", actorName, before, { ...a, status: "CANCELLED", cancelReason: `Día cerrado: ${motivo}` });
     cancelled.push({
@@ -666,7 +666,7 @@ export function setBarberDayClosed(
       const before = { ...a };
       mutateDB((d) => {
         const x = d.appointments.find((y) => y.id === a.id);
-        if (x) { x.status = "CANCELLED"; x.cancelReason = `Día cerrado del barbero: ${motivoFinal}`; }
+        if (x) { x.status = "CANCELLED"; x.cancelReason = `Día cerrado del barbero: ${motivoFinal}`; x.updatedAt = new Date().toISOString(); } // sello: sin esto la cita REVIVE como reservada al sincronizar
       });
       audit("APPOINTMENT", a.id, "STATUS_CANCELLED", actorName, before, { ...a, status: "CANCELLED", cancelReason: `Día cerrado del barbero: ${motivoFinal}` });
       cancelled.push({ code: a.code, clientName: a.clientName, time: hm(minutesInBogota(new Date(a.startTime))) });

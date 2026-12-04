@@ -98,6 +98,7 @@ export type CommissionRule = {
   validFrom: string;
   validTo: string | null;
   note: string | null;
+  updatedAt?: string; // sello de la última mutación (merge multi-dispositivo)
 };
 
 export type Commission = {
@@ -115,6 +116,7 @@ export type Commission = {
   manualReason: string | null;
   snapshot: CommissionSnapshot;
   createdAt: string;
+  updatedAt?: string; // sello de la última mutación (merge multi-dispositivo)
 };
 
 export type CommissionSnapshot = {
@@ -163,6 +165,7 @@ export type Settlement = {
   paymentMethod: string | null;
   createdAt: string;
   items: SettlementItem[];
+  updatedAt?: string; // sello de la última mutación (merge multi-dispositivo)
 };
 
 export type Expense = {
@@ -172,6 +175,8 @@ export type Expense = {
   amount: number;
   method: string | null;
   notes: string | null;
+  updatedAt?: string; // sello de la última edición (merge multi-dispositivo)
+  removedAt?: string | null; // tombstone: borrado que propaga y no resucita
   spentAt: string;
   createdByName: string;
 };
@@ -195,6 +200,7 @@ export type Notification = {
   userId: string; // "OWNER", barberId o "CLIENT:<clientId>" (2.0)
   read: boolean;
   createdAt: string;
+  updatedAt?: string; // sello de la última mutación (merge multi-dispositivo)
 };
 
 export type PostMedia = { type: "IMAGE" | "VIDEO"; src: string; };
@@ -207,6 +213,8 @@ export type Post = {
   likes: string[]; // deviceIds que dieron like
   createdAt: string;
   hidden?: boolean;
+  updatedAt?: string; // sello de la última edición (merge multi-dispositivo)
+  removedAt?: string | null; // tombstone: borrado que propaga y no resucita
 };
 
 export type Comment = {
@@ -219,6 +227,8 @@ export type Comment = {
   text: string;
   createdAt: string;
   hidden?: boolean;
+  updatedAt?: string; // sello de la última edición (merge multi-dispositivo)
+  removedAt?: string | null; // tombstone: borrado que propaga y no resucita
   photo?: string | null; // foto opcional de la reseña (dataURL comprimido)
   reported?: boolean; // marcada por un cliente (cola de moderación)
   clientId?: string | null; // cliente registrado que la escribió (opcional)
@@ -310,6 +320,7 @@ export type Membership = {
   renewsAt: string; // próxima renovación
   status: "ACTIVE" | "PAUSED" | "CANCELLED";
   createdAt: string;
+  updatedAt?: string; // sello de la última mutación (merge multi-dispositivo)
 };
 
 /** Producto de la vitrina. */
@@ -354,6 +365,7 @@ export type Campaign = {
   createdAt: string;
   sentAt: string | null;
   sentCount: number;
+  updatedAt?: string; // sello de la última mutación (merge multi-dispositivo)
 };
 
 // ============================================================ DB PRINCIPAL

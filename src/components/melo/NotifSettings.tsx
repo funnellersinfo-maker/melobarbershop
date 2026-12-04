@@ -127,7 +127,7 @@ export function SocialModerationView() {
   const [tab, setTab] = useState("posts");
 
   const db = getDB();
-  const posts = db.posts.filter((p) => (barberFilter === "ALL" ? true : p.barberId === barberFilter));
+  const posts = db.posts.filter((p) => !p.removedAt && (barberFilter === "ALL" ? true : p.barberId === barberFilter));
   const comments = db.comments.filter((c) => (barberFilter === "ALL" ? true : c.barberId === barberFilter));
 
   function toggleHidePost(postId: string) {
@@ -140,7 +140,11 @@ export function SocialModerationView() {
   }
   function deletePost(postId: string) {
     mutateDB((d) => {
+      // TOMBSTONE: sin esto la unión por id del sync resucita la publicación borrada
+      const dead = new Date().toISOString();
+      const post = db.posts.find((p) => p.id === postId);
       d.posts = d.posts.filter((x) => x.id !== postId);
+      if (post) d.posts.push({ ...post, hidden: true, updatedAt: dead, removedAt: dead });
       d.comments = d.comments.filter((c) => c.postId !== postId);
     });
     audit("POST", postId, "DELETE", "Propietario");
@@ -157,7 +161,11 @@ export function SocialModerationView() {
   }
   function deleteComment(commentId: string) {
     mutateDB((d) => {
+      // TOMBSTONE: sin esto la unión por id del sync resucita el comentario borrado
+      const dead = new Date().toISOString();
+      const cm = db.comments.find((c) => c.id === commentId);
       d.comments = d.comments.filter((x) => x.id !== commentId);
+      if (cm) d.comments.push({ ...cm, hidden: true, updatedAt: dead, removedAt: dead });
     });
     audit("COMMENT", commentId, "DELETE", "Propietario");
     setTick((n) => n + 1);
@@ -317,7 +325,7 @@ export function MyProfileView({ user }: { user: SessionUser }) {
   if (!barber) return <EmptyState title="Perfil no encontrado" />;
   const canEdit = !!barber.permissions["profile.edit"];
 
-  const posts = db.posts.filter((p) => p.barberId === user.id && !p.hidden);
+  const posts = db.posts.filter((p) => p.barberId === user.id && !p.hidden && !p.removedAt);
   const reviews = db.comments.filter((c) => c.barberId === user.id && c.postId === null && !c.hidden && c.rating);
   const avg = reviews.length ? Math.round((reviews.reduce((s, c) => s + (c.rating ?? 0), 0) / reviews.length) * 10) / 10 : 0;
   const done = db.appointments.filter((a) => a.barberId === user.id && a.status === "COMPLETED").length;

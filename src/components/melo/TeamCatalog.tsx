@@ -262,7 +262,7 @@ function WorkerPanel({ worker, onChanged, onHistory }: { worker: Barber; onChang
   const pagadas = commissions.filter((c) => c.status === "PAID").reduce((s, c) => s + c.calculatedAmount, 0);
   const pendientes = commissions.filter((c) => c.status === "PENDING_PAYMENT").reduce((s, c) => s + c.calculatedAmount, 0);
   const done = db.appointments.filter((a) => a.barberId === worker.id && a.status === "COMPLETED").length;
-  const reviews = db.comments.filter((c) => c.barberId === worker.id && c.postId === null && !c.hidden && c.rating);
+  const reviews = db.comments.filter((c) => c.barberId === worker.id && c.postId === null && !c.hidden && !c.removedAt && c.rating);
   const avg = reviews.length ? Math.round((reviews.reduce((s, c) => s + (c.rating ?? 0), 0) / reviews.length) * 10) / 10 : 0;
   const lvl = barberLevel(done);
 

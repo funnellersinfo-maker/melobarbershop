@@ -65,7 +65,7 @@ export function OwnerDashboard({ go }: { go: (v: string) => void }) {
 
   const sinConfigurar = db.commissions.filter((c) => c.status === "PENDING_CONFIG").length;
   const citasSinConfirmar = todayAppointments.filter((a) => a.status === "RESERVED").length;
-  const pendingComments = db.comments.filter((c) => !c.hidden).length;
+  const pendingComments = db.comments.filter((c) => !c.hidden && !c.removedAt).length;
 
   return (
     <div>
@@ -87,7 +87,7 @@ export function OwnerDashboard({ go }: { go: (v: string) => void }) {
         </button>
         <button onClick={() => go("social")} className="rounded-xl border border-ink/15 bg-cream p-4 text-left transition hover:shadow-md">
           <div className="flex items-center gap-2 font-semibold text-sm"><Star className="h-4 w-4 text-brass-dark" /> Comunidad</div>
-          <div className="mt-1 text-sm font-medium">{db.posts.filter((p) => !p.hidden).length} publicaciones</div>
+          <div className="mt-1 text-sm font-medium">{db.posts.filter((p) => !p.hidden && !p.removedAt).length} publicaciones</div>
           <div className="text-xs text-ink-soft">{pendingComments} comentarios de clientes · modéralos en Comunidad</div>
         </button>
       </div>
@@ -184,9 +184,9 @@ export function BarberDashboard({ user }: { user: SessionUser }) {
   const totalCompletadas = db.appointments.filter((a) => a.barberId === user.id && a.status === "COMPLETED").length;
 
   // reseñas y roadmap
-  const reviews = db.comments.filter((c) => c.barberId === user.id && c.postId === null && !c.hidden && c.rating);
+  const reviews = db.comments.filter((c) => c.barberId === user.id && c.postId === null && !c.hidden && !c.removedAt && c.rating);
   const avg = reviews.length ? Math.round((reviews.reduce((s, c) => s + (c.rating ?? 0), 0) / reviews.length) * 10) / 10 : 0;
-  const likes = db.posts.filter((p) => p.barberId === user.id && !p.hidden).reduce((s, p) => s + p.likes.length, 0);
+  const likes = db.posts.filter((p) => p.barberId === user.id && !p.hidden && !p.removedAt).reduce((s, p) => s + p.likes.length, 0);
   const lvl = barberLevel(totalCompletadas);
 
   return (
