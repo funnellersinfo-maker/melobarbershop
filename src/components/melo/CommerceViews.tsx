@@ -233,10 +233,11 @@ export function LoyaltyView() {
   const [editing, setEditing] = useState<Reward | null>(null);
 
   function saveReward(r: Reward) {
+    const now = new Date().toISOString(); // sello de edición: SIN esto el merge descarta el cambio (bug "no me guarda")
     mutateDB((d) => {
       const i = d.rewards.findIndex((x) => x.id === r.id);
-      if (i >= 0) d.rewards[i] = r;
-      else d.rewards.push(r);
+      if (i >= 0) d.rewards[i] = { ...r, updatedAt: now };
+      else d.rewards.push({ ...r, updatedAt: now });
     });
     audit("REWARD", r.id, editing ? "UPDATE" : "CREATE", "Panel", null, r);
     setEditing(null);
@@ -355,10 +356,11 @@ export function MembershipsView() {
   const [editing, setEditing] = useState<MembershipPlan | null>(null);
 
   function savePlan(p: MembershipPlan) {
+    const now = new Date().toISOString(); // sello de edición: SIN esto el merge descarta el cambio (bug "no me guarda")
     mutateDB((d) => {
       const i = d.membershipPlans.findIndex((x) => x.id === p.id);
-      if (i >= 0) d.membershipPlans[i] = p;
-      else d.membershipPlans.push(p);
+      if (i >= 0) d.membershipPlans[i] = { ...p, updatedAt: now };
+      else d.membershipPlans.push({ ...p, updatedAt: now });
     });
     audit("MEMBERSHIP_PLAN", p.id, editing ? "UPDATE" : "CREATE", "Panel", null, p);
     setEditing(null);
@@ -549,10 +551,11 @@ export function ProductsView() {
   const potentialMargin = products.reduce((s, p) => s + (p.price - p.cost) * p.stock, 0);
 
   function saveProduct(p: Product) {
+    const now = new Date().toISOString(); // sello de edición: SIN esto el merge descarta el cambio
     mutateDB((d) => {
       const i = d.products.findIndex((x) => x.id === p.id);
-      if (i >= 0) d.products[i] = p;
-      else d.products.push(p);
+      if (i >= 0) d.products[i] = { ...p, updatedAt: now };
+      else d.products.push({ ...p, updatedAt: now });
     });
     audit("PRODUCT", p.id, "UPDATE", "Panel", null, p);
     setEditing(null);
@@ -661,14 +664,15 @@ function ProductDialog({ product, onSave, onClose }: { product: Product; onSave:
 export function PromosView() {
   const tick = useTick();
   const db = getDB();
-  const promos = [...db.promos].sort((a, b) => a.order - b.order);
+  const promos = [...db.promos].filter((p) => !p.removedAt).sort((a, b) => a.order - b.order); // las borradas (tombstone) no se muestran ni se editan
   const [editing, setEditing] = useState<Promo | null>(null);
 
   function savePromo(p: Promo) {
+    const now = new Date().toISOString(); // sello de edición: SIN esto el merge descarta el cambio
     mutateDB((d) => {
       const i = d.promos.findIndex((x) => x.id === p.id);
-      if (i >= 0) d.promos[i] = p;
-      else d.promos.push(p);
+      if (i >= 0) d.promos[i] = { ...p, updatedAt: now };
+      else d.promos.push({ ...p, updatedAt: now });
     });
     audit("PROMO", p.id, "UPDATE", "Panel", null, p);
     setEditing(null);
@@ -712,7 +716,9 @@ export function PromosView() {
               <div className="flex gap-1.5">
                 <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => setEditing(p)}><Pencil className="mr-1 h-3.5 w-3.5" /> Editar</Button>
                 <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => mutateDB((d) => { const x = d.promos.find((y) => y.id === p.id); if (x) x.active = !x.active; })}>{p.active ? "Pausar" : "Activar"}</Button>
-                <Button size="sm" variant="outline" className="h-8 border-melo/40 text-melo-dark" onClick={() => { if (confirm(`¿Eliminar la promoción «${p.title}»?`)) mutateDB((d) => { d.promos = d.promos.filter((y) => y.id !== p.id); }); }}><Trash2 className="h-3.5 w-3.5" /></Button>
+                <Button size="sm" variant="outline" className="h-8 border-melo/40 text-melo-dark" onClick={() => { if (confirm(`¿Eliminar la promoción «${p.title}»?`)) mutateDB((d) => { const dead = new Date().toISOString(); d.promos = d.promos.filter((y) => y.id !== p.id); // tombstone: sin esto la unión por id del servidor RESUCITA la promo borrada
+                  d.promos.push({ id: p.id, title: "", subtitle: "", mediaMode: "IMAGE", mediaSrc: null, link: null, startsAt: null, endsAt: null, order: p.order, active: false, updatedAt: dead, removedAt: dead });
+                }); }}><Trash2 className="h-3.5 w-3.5" /></Button>
               </div>
             </div>
           ))}

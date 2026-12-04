@@ -268,6 +268,7 @@ export type Reward = {
   serviceId: string | null; // servicio que se otorga (null = beneficio libre/descuento)
   discountPct: number; // 0-100 (para beneficios tipo descuento)
   active: boolean;
+  updatedAt?: string; // sello de la última edición (merge multi-dispositivo)
 };
 
 /** Recompensa desbloqueada de un cliente. */
@@ -276,20 +277,6 @@ export type RewardGrant = {
   name: string;
   unlockedAt: string;
   usedAt: string | null;
-};
-
-/** Promoción/banner del carrusel superior de la app del cliente. */
-export type Promo = {
-  id: string;
-  title: string;
-  subtitle: string;
-  mediaMode: "IMAGE" | "VIDEO";
-  mediaSrc: string | null; // dataURL o URL
-  link: string | null; // acción opcional (reservar, membresías…)
-  startsAt: string | null; // fechas de publicación (null = siempre)
-  endsAt: string | null;
-  order: number;
-  active: boolean;
 };
 
 /** Plan de membresía prediseñado (VIP / Royal / Black / configurables). */
@@ -305,6 +292,7 @@ export type MembershipPlan = {
   terms: string; // condiciones
   active: boolean;
   color: string; // acento visual del plan (hex)
+  updatedAt?: string; // sello de la última edición (merge multi-dispositivo)
 };
 
 /** Membresía activa de un cliente (prediseñada o personalizada). */
@@ -336,6 +324,23 @@ export type Product = {
   stock: number;
   memberOnly: boolean; // exclusivo socios
   active: boolean;
+  updatedAt?: string; // sello de la última edición (merge multi-dispositivo)
+};
+
+/** Promoción/banner del carrusel superior de la app del cliente. */
+export type Promo = {
+  id: string;
+  title: string;
+  subtitle: string;
+  mediaMode: "IMAGE" | "VIDEO";
+  mediaSrc: string | null; // dataURL o URL
+  link: string | null; // acción opcional (reservar, membresías…)
+  startsAt: string | null; // fechas de publicación (null = siempre)
+  endsAt: string | null;
+  order: number;
+  active: boolean;
+  updatedAt?: string; // sello de la última edición (merge multi-dispositivo)
+  removedAt?: string | null; // tombstone de borrado (la unión por id no resucita)
 };
 
 /** Campaña de marketing segmentada. */

@@ -74,14 +74,26 @@ function unionById<T extends { id: string }>(local: T[], remote: T[]): T[] {
   // tiene una versión más nueva (p. ej. la cita pasó a COMPLETED), se usa la
   // del servidor. El sello vencedor viaja en updatedAt para que la siguiente
   // ronda de merge no lo revierta.
+  // EMPATES (0 = 0, p. ej. planes/recompensas guardadas por builds viejos sin
+  // sello): gana la copia LOCAL — en este dispositivo acaba de haber una
+  // edición deliberada (rev nueva); la copia remota sin sello no es "más
+  // nueva", es simplemente VIEJA. Empatar a favor del remoto era lo que hacía
+  // que "el cambio no se guarda".
   const map = new Map<string, T>();
   for (const r of remote) map.set(r.id, r);
   for (const l of local) {
     const r = map.get(l.id);
-    if (!r || stampOf(l as never) > stampOf(r as never)) {
-      map.set(l.id, { ...l, updatedAt: stampOf(l as never) } as T);
+    const ls = stampOf(l as never);
+    const rs = r ? stampOf(r as never) : "";
+    if (!r || ls > rs || (ls === rs && ls === "")) {
+      // gana la edición local; queda SELLADA para que la próxima ronda de merge
+      // (y el servidor) no re-decida el mismo empate. Sello = hora de AHORA:
+      // representa una edición deliberada de este dispositivo, no un 1970 fijo
+      // que cualquier edición posterior en otro dispositivo pisaría.
+      const stamp = ls || new Date().toISOString();
+      map.set(l.id, { ...l, updatedAt: stamp } as T);
     } else if (r) {
-      map.set(r.id, { ...r, updatedAt: stampOf(r as never) } as T);
+      map.set(r.id, { ...r, updatedAt: rs } as T);
     }
   }
   // conservar el orden de aparición (local primero, luego los remotos nuevos)

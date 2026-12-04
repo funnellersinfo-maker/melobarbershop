@@ -101,14 +101,31 @@ function mergeBarberClosures(local, remote) {
 }
 
 function mergeUnionById(local, remote) {
-  // colecciones por id (citas, pagos, bloqueos de horas…): base remota + los
-  // locales cuyo sello sea más nuevo. Un push viejo no borra ni revierte nada.
+  // colecciones por id (citas, pagos, planes de membresía, recompensas…):
+  // base remota + los locales cuyo sello sea más nuevo. Un push viejo no
+  // borra ni revierte nada.
+  // EMPATES 0=0 (ítems guardados por builds viejos SIN campo de tiempo):
+  // gana el push ENTRANTE — llegar con una revisión estrictamente mayor
+  // significa que ese dispositivo acaba de editar deliberadamente. Empatar a
+  // favor del remoto era lo que hacía que "el cambio no me guarda" en
+  // membresías/fidelización: la edición sin sello jamás ganaba.
   const map = new Map();
   for (const r of remote || []) map.set(r.id, r);
   for (const l of local || []) {
     const r = map.get(l.id);
-    if (!r || stampOf(l.updatedAt) > stampOf(r.updatedAt)) map.set(l.id, l);
-    else map.set(r.id, r);
+    const ls = stampOf(l && l.updatedAt);
+    const rs = r ? stampOf(r && r.updatedAt) : 0;
+    // ¿el push CAMBIÓ el contenido del ítem respecto al servidor? (dif de
+    // campos, ignorando los sellos mismos): eso es una EDICIÓN deliberada.
+    const changed = !r || JSON.stringify({ ...l, updatedAt: null }) !== JSON.stringify({ ...r, updatedAt: null });
+    if (!r || ls > rs || (changed && ls === 0 && rs === 0)) {
+      // gana el push entrante en tres casos: ítem NUEVO, sello más nuevo, o
+      // cambio de contenido con ambos sellos vacíos (cero=zero: la primera
+      // edición de un build viejo). Si el servidor ya tiene sello REAL y el
+      // push trae contenido distinto SIN sello (copia vieja pre-fix): el
+      // servidor GANA — una copia vieja jamás revierte una edición guardada.
+      map.set(l.id, ls ? l : { ...l, updatedAt: new Date().toISOString() });
+    }
   }
   return Array.from(map.values());
 }
