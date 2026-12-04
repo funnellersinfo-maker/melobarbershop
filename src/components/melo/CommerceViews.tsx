@@ -270,7 +270,7 @@ export function LoyaltyView() {
             </div>
             <div className="mt-3 flex gap-2">
               <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => setEditing(r)}><Pencil className="mr-1 h-3.5 w-3.5" /> Editar</Button>
-              <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => { mutateDB((d) => { const x = d.rewards.find((y) => y.id === r.id); if (x) x.active = !x.active; }); }}>
+              <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => { mutateDB((d) => { const x = d.rewards.find((y) => y.id === r.id); if (x) { x.active = !x.active; x.updatedAt = new Date().toISOString(); } }); }}>
                 {r.active ? <><EyeOff className="mr-1 h-3.5 w-3.5" /> Pausar</> : <><Eye className="mr-1 h-3.5 w-3.5" /> Activar</>}
               </Button>
             </div>
@@ -414,7 +414,7 @@ export function MembershipsView() {
               </ul>
               <div className="mt-3 flex gap-2">
                 <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => setEditing(p)}><Pencil className="mr-1 h-3.5 w-3.5" /> Editar</Button>
-                <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => mutateDB((d) => { const x = d.membershipPlans.find((y) => y.id === p.id); if (x) x.active = !x.active; })}>
+                <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => mutateDB((d) => { const x = d.membershipPlans.find((y) => y.id === p.id); if (x) { x.active = !x.active; x.updatedAt = new Date().toISOString(); } })}>
                   {p.active ? "Pausar" : "Activar"}
                 </Button>
               </div>
@@ -600,7 +600,7 @@ export function ProductsView() {
                 <Chip className={p.stock > 3 ? "border-good/40 text-good" : "border-melo/40 text-melo-dark"}><TrendingUp className="h-3 w-3" /> stock {p.stock}</Chip>
                 <div className="flex gap-1.5">
                   <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => setEditing(p)}><Pencil className="h-3.5 w-3.5" /></Button>
-                  <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => mutateDB((d) => { const x = d.products.find((y) => y.id === p.id); if (x) x.active = !x.active; })}>
+                  <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => mutateDB((d) => { const x = d.products.find((y) => y.id === p.id); if (x) { x.active = !x.active; x.updatedAt = new Date().toISOString(); } })}>
                     {p.active ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   </Button>
                 </div>
@@ -696,9 +696,9 @@ export function PromosView() {
               <div className="flex flex-col gap-1">
                 <span className="text-[10px] uppercase text-ink-soft">Orden</span>
                 <div className="flex items-center gap-1">
-                  {i > 0 ? <Button size="icon" variant="outline" className="h-7 w-7 border-ink/20" onClick={() => mutateDB((d) => { const x = d.promos.find((y) => y.id === p.id); if (x) x.order--; const prev = [...d.promos].sort((a, b) => a.order - b.order)[i - 1]; if (prev) prev.order++; })}><X className="hidden" /><span className="text-xs">↑</span></Button> : null}
+                  {i > 0 ? <Button size="icon" variant="outline" className="h-7 w-7 border-ink/20" onClick={() => mutateDB((d) => { const now = new Date().toISOString(); const x = d.promos.find((y) => y.id === p.id); const prev = [...d.promos].sort((a, b) => a.order - b.order)[i - 1]; if (x) { x.order--; x.updatedAt = now; } if (prev) { prev.order++; prev.updatedAt = now; } })}><X className="hidden" /><span className="text-xs">↑</span></Button> : null}
                   <Chip>{p.order}</Chip>
-                  {i < promos.length - 1 ? <Button size="icon" variant="outline" className="h-7 w-7 border-ink/20" onClick={() => mutateDB((d) => { const x = d.promos.find((y) => y.id === p.id); if (x) x.order++; const next = [...d.promos].sort((a, b) => a.order - b.order)[i + 1]; if (next) next.order--; })}><span className="text-xs">↓</span></Button> : null}
+                  {i < promos.length - 1 ? <Button size="icon" variant="outline" className="h-7 w-7 border-ink/20" onClick={() => mutateDB((d) => { const now = new Date().toISOString(); const x = d.promos.find((y) => y.id === p.id); const next = [...d.promos].sort((a, b) => a.order - b.order)[i + 1]; if (x) { x.order++; x.updatedAt = now; } if (next) { next.order--; next.updatedAt = now; } })}><span className="text-xs">↓</span></Button> : null}
                 </div>
               </div>
               {p.mediaSrc ? (
@@ -715,7 +715,7 @@ export function PromosView() {
               </div>
               <div className="flex gap-1.5">
                 <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => setEditing(p)}><Pencil className="mr-1 h-3.5 w-3.5" /> Editar</Button>
-                <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => mutateDB((d) => { const x = d.promos.find((y) => y.id === p.id); if (x) x.active = !x.active; })}>{p.active ? "Pausar" : "Activar"}</Button>
+                <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => mutateDB((d) => { const x = d.promos.find((y) => y.id === p.id); if (x) { x.active = !x.active; x.updatedAt = new Date().toISOString(); } })}>{p.active ? "Pausar" : "Activar"}</Button>
                 <Button size="sm" variant="outline" className="h-8 border-melo/40 text-melo-dark" onClick={() => { if (confirm(`¿Eliminar la promoción «${p.title}»?`)) mutateDB((d) => { const dead = new Date().toISOString(); d.promos = d.promos.filter((y) => y.id !== p.id); // tombstone: sin esto la unión por id del servidor RESUCITA la promo borrada
                   d.promos.push({ id: p.id, title: "", subtitle: "", mediaMode: "IMAGE", mediaSrc: null, link: null, startsAt: null, endsAt: null, order: p.order, active: false, updatedAt: dead, removedAt: dead });
                 }); }}><Trash2 className="h-3.5 w-3.5" /></Button>
