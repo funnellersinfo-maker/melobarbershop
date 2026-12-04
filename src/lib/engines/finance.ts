@@ -54,7 +54,7 @@ export function periodRange(preset: "today" | "week" | "month" | "custom", from?
 }
 
 export function periodSummary(db: DB, from: Date, to: Date, label = ""): PeriodSummary {
-  const completed = db.appointments.filter((a) => a.status === "COMPLETED" && a.completedAt && inRange(a.completedAt, from, to));
+  const completed = db.appointments.filter((a) => !a.removedAt && a.status === "COMPLETED" && a.completedAt && inRange(a.completedAt, from, to));
   const payments = db.payments.filter((p) => inRange(p.receivedAt, from, to));
   const commissions = db.commissions.filter((c) => inRange(c.createdAt, from, to));
   const expenses = db.expenses.filter((e) => inRange(e.spentAt, from, to));

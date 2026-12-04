@@ -70,7 +70,7 @@ export function slotsForService(db: DB, serviceId: string, dateKey: string, barb
   for (const b of candidates) {
     const windows = (db.availability[b.id] ?? []).filter((w) => w.dayOfWeek === dow && w.active);
     const blocking = db.appointments.filter(
-      (a) => a.barberId === b.id && BLOCKING_STATUSES.includes(a.status) &&
+      (a) => a.barberId === b.id && !a.removedAt && BLOCKING_STATUSES.includes(a.status) &&
         a.startTime < new Date(dayStart.getTime() + 24 * 3600 * 1000).toISOString() &&
         a.endTime > dayStart.toISOString()
     );
@@ -179,13 +179,13 @@ function pickBarberForAny(db: DB, serviceId: string, dateKey: string, startMin: 
     const covered = windows.some((w) => startMin >= parseHM(w.startTime) && startMin + durationMin <= parseHM(w.endTime));
     if (!covered) continue;
     const busy = db.appointments.some(
-      (a) => a.barberId === b.id && BLOCKING_STATUSES.includes(a.status) &&
+      (a) => a.barberId === b.id && !a.removedAt && BLOCKING_STATUSES.includes(a.status) &&
         a.startTime < dayEnd.toISOString() && a.endTime > dayStart.toISOString() &&
         overlaps(start, end, new Date(a.startTime), new Date(a.endTime))
     );
     if (busy) continue;
     const count = db.appointments.filter(
-      (a) => a.barberId === b.id && BLOCKING_STATUSES.includes(a.status) && a.startTime >= dayStart.toISOString() && a.startTime < dayEnd.toISOString()
+      (a) => a.barberId === b.id && !a.removedAt && BLOCKING_STATUSES.includes(a.status) && a.startTime >= dayStart.toISOString() && a.startTime < dayEnd.toISOString()
     ).length;
     candidates.push({ id: b.id, count, name: b.name });
   }
@@ -239,7 +239,7 @@ export function createAppointment(input: CreateInput): Appointment {
   if (!covered) fail("La hora no está dentro de la disponibilidad del barbero");
 
   const conflict = db.appointments.some(
-    (a) => a.barberId === barberId && BLOCKING_STATUSES.includes(a.status) &&
+    (a) => a.barberId === barberId && !a.removedAt && BLOCKING_STATUSES.includes(a.status) &&
       overlaps(startTime, endTime, new Date(a.startTime), new Date(a.endTime))
   );
   if (conflict) fail("El horario se cruza con otra cita del barbero");
@@ -303,8 +303,12 @@ export function changeStatus(apptId: string, to: AppointmentStatus, actorName: s
   const db = getDB();
   const appt = db.appointments.find((a) => a.id === apptId);
   if (!appt) fail("Cita no encontrada");
-  const allowed = TRANSITIONS[appt.status] ?? [];
-  if (!allowed.includes(to)) fail(`Transición inválida: ${appt.status} → ${to}`);
+  // 2.3: se cancela desde cualquier estado ACTIVO (reservada, confirmada o en
+  // atención) — "siempre que quiera", no solo antes de iniciar el servicio.
+  if (appt.status === "CANCELLED" || appt.status === "NO_SHOW" || appt.status === "COMPLETED") {
+    if (appt.status === "COMPLETED") fail("Una cita completada no se cancela: edítala o elimínala");
+    fail("La cita ya está cancelada o marcada como ausencia");
+  }
   const before = { ...appt };
 
   mutateDB((d) => {
@@ -428,7 +432,10 @@ export function rescheduleAppointment(apptId: string, dateKey: string, time: str
   const db = getDB();
   const appt = db.appointments.find((a) => a.id === apptId);
   if (!appt) fail("Cita no encontrada");
-  if (appt.status !== "RESERVED" && appt.status !== "CONFIRMED") fail("Solo se reprograman citas reservadas o confirmadas");
+  // 2.3: se reprograma desde cualquier estado ACTIVO — el dueño decide
+  // "siempre que quiera", incluso si ya estaba en atención (se atiende luego
+  // a la nueva hora). Canceladas/no-show hay que crearlas de nuevo.
+  if (appt.status !== "RESERVED" && appt.status !== "CONFIRMED" && appt.status !== "IN_ATTENTION") fail("Solo se reprograman citas activas (reservada, confirmada o en atención)");
   const service = db.services.find((s) => s.id === appt.serviceId);
   if (!service) fail("Servicio no encontrado");
   if (!db.barberServices[`${barberId}:${appt.serviceId}`]) fail("El barbero no está autorizado para ese servicio");
@@ -444,7 +451,7 @@ export function rescheduleAppointment(apptId: string, dateKey: string, time: str
   if (!covered) fail("La nueva hora no está dentro de la disponibilidad del barbero");
 
   const conflict = db.appointments.some(
-    (a) => a.id !== apptId && a.barberId === barberId && BLOCKING_STATUSES.includes(a.status) &&
+    (a) => a.id !== apptId && !a.removedAt && a.barberId === barberId && BLOCKING_STATUSES.includes(a.status) &&
       overlaps(startTime, endTime, new Date(a.startTime), new Date(a.endTime))
   );
   if (conflict) fail("El nuevo horario se cruza con otra cita del barbero");
@@ -465,6 +472,37 @@ export function rescheduleAppointment(apptId: string, dateKey: string, time: str
   const updated = getDB().appointments.find((a) => a.id === apptId)!;
   audit("APPOINTMENT", apptId, "RESCHEDULE", actorName, before, updated);
   return updated;
+}
+
+/** 2.3: elimina la cita de la agenda SIEMPRE que el dueño quiera (cualquier
+ *  estado). No es lo mismo que cancelar: cancelar DEJA el registro con estado
+ *  CANCELLED (historial visible "anulada por X motivo"); eliminar lo saca de
+ *  la vista por completo. El registro NO se borra físicamente: se marca con
+ *  removedAt (tombstone sellado) para que la eliminación sincronice a todos
+ *  los dispositivos y la unión por id del merge NO la resucite desde una copia
+ *  vieja. Los lectores la filtran (no aparece en agenda, cuadres ni cálculos).
+ *  La auditoría conserva el before completo: el registro es trazable. */
+export function deleteAppointment(apptId: string, actorName: string): void {
+  const db = getDB();
+  const appt = db.appointments.find((a) => a.id === apptId);
+  if (!appt) fail("Cita no encontrada");
+  if (appt.removedAt) fail("La cita ya fue eliminada");
+  const before = { ...appt };
+  const dead = new Date().toISOString();
+  mutateDB((d) => {
+    // TOMBSTONE sellado: sin esto la unión por id del sync RESUCITA la cita
+    // borrada en cuanto un dispositivo con copia vieja sincroniza.
+    d.appointments = d.appointments.filter((a) => a.id !== apptId);
+    d.appointments.push({ ...appt, status: appt.status, updatedAt: dead, removedAt: dead });
+  });
+  audit("APPOINTMENT", apptId, "DELETE", actorName, before, null);
+  // avisar a quien corresponda para que nadie llegue a una cita que ya no existe
+  const service = db.services.find((s) => s.id === appt.serviceId);
+  const quien = `${appt.code} · ${service?.name} · ${appt.clientName}`;
+  pushNotification(appt.barberId, "appointment.deleted", "🗑️ Cita eliminada", `${quien} · eliminada por ${actorName}`);
+  if (appt.clientId) {
+    pushNotification(`CLIENT:${appt.clientId}`, "appointment.deleted", "🗑️ Tu cita fue eliminada", `Tu cita ${appt.code} fue eliminada. Comunícate con la barbería para reprogramar.`);
+  }
 }
 
 // ---------- pagos ----------
@@ -573,7 +611,7 @@ export function blockDay(dateKey: string, motivo: string, actorName: string): { 
   const dayEnd = new Date(dayStart.getTime() + 24 * 3600 * 1000);
 
   const activas = db.appointments.filter(
-    (a) => BLOCKING_STATUSES.includes(a.status) &&
+    (a) => !a.removedAt && BLOCKING_STATUSES.includes(a.status) &&
       a.startTime < dayEnd.toISOString() && a.endTime > dayStart.toISOString()
   );
   const cancelled: Array<{ code: string; clientName: string; time: string; barberName: string }> = [];

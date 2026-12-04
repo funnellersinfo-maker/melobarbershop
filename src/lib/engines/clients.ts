@@ -360,7 +360,7 @@ export function deleteClientAccount(clientId: string, actorName: string): Delete
   const now = new Date().toISOString();
   // citas activas (reservadas/confirmadas/en atención) que se cancelan con la cuenta
   const active = db.appointments.filter(
-    (a) => a.clientId === clientId && (a.status === "RESERVED" || a.status === "CONFIRMED" || a.status === "IN_ATTENTION"),
+    (a) => a.clientId === clientId && !a.removedAt && (a.status === "RESERVED" || a.status === "CONFIRMED" || a.status === "IN_ATTENTION"),
   );
   let cancelledAppointments = 0;
   let closedMemberships = 0;

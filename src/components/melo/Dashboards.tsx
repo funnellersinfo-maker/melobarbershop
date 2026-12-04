@@ -60,7 +60,7 @@ export function OwnerDashboard({ go }: { go: (v: string) => void }) {
   const monthSummary = useMemo(() => periodSummary(db, monthStart, dayEnd, "Mes"), [tick, db]);
   const receivables = useMemo(() => pendingReceivables(db), [tick, db]);
   const todayAppointments = db.appointments
-    .filter((a) => a.startTime >= dayStart.toISOString() && a.startTime < dayEnd.toISOString())
+    .filter((a) => !a.removedAt && a.startTime >= dayStart.toISOString() && a.startTime < dayEnd.toISOString())
     .sort((a, b) => a.startTime.localeCompare(b.startTime));
 
   const sinConfigurar = db.commissions.filter((c) => c.status === "PENDING_CONFIG").length;
@@ -170,7 +170,7 @@ export function BarberDashboard({ user }: { user: SessionUser }) {
   const dayEnd = new Date(dayStart.getTime() + 24 * 3600 * 1000);
 
   const myAppointments = db.appointments
-    .filter((a) => a.barberId === user.id && a.startTime >= dayStart.toISOString() && a.startTime < dayEnd.toISOString())
+    .filter((a) => !a.removedAt && a.barberId === user.id && a.startTime >= dayStart.toISOString() && a.startTime < dayEnd.toISOString())
     .sort((a, b) => a.startTime.localeCompare(b.startTime));
 
   const myCommissions = db.commissions.filter((c) => c.barberId === user.id);

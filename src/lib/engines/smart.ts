@@ -112,7 +112,7 @@ export function smartTick(now?: Date): SmartTickResult {
   {
     const fresh = getDB(); // releer tras las mutaciones de arriba
     for (const a of fresh.appointments) {
-      if (!BLOCKING_STATUSES.includes(a.status)) continue; // solo citas vivas
+      if (!BLOCKING_STATUSES.includes(a.status) || a.removedAt) continue; // solo citas vivas (las eliminadas no existen)
       if (a.reminderSentAt) continue; // ya se avisó (idempotencia)
       const start = Date.parse(a.startTime);
       if (!Number.isFinite(start)) continue;

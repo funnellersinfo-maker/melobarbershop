@@ -11,7 +11,7 @@ import {
   getDB, mutateDB, type SessionUser, type Appointment,
 } from "@/lib/store";
 import {
-  changeStatus, completeAppointment, rescheduleAppointment, registerPayment, appointmentFinancial,
+  changeStatus, completeAppointment, rescheduleAppointment, deleteAppointment, registerPayment, appointmentFinancial,
   BizError, freeSlotsForBarber,
 } from "@/lib/engines/booking";
 import { StatusBadge, Chip, SectionTitle, EmptyState, Money, METHOD_LABEL } from "@/components/melo/ui";
@@ -27,7 +27,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { toast, useToast } from "@/hooks/use-toast";
 import {
   CalendarDays, ChevronLeft, ChevronRight, Plus, Phone, User, Scissors, Wallet, Clock,
-  CircleCheck, Ban, UserX, CalendarClock, RefreshCw, BadgePercent, FileDown,
+  CircleCheck, Ban, UserX, CalendarClock, RefreshCw, BadgePercent, FileDown, Trash2,
 } from "lucide-react";
 
 export function AgendaView({ user }: { user: SessionUser }) {
@@ -49,7 +49,7 @@ export function AgendaView({ user }: { user: SessionUser }) {
   const dayStart = new Date(`${date}T00:00:00-05:00`).toISOString();
   const dayEnd = new Date(new Date(`${date}T00:00:00-05:00`).getTime() + 24 * 3600 * 1000).toISOString();
   const dayAppointments = useMemo(
-    () => db.appointments.filter((a) => a.startTime >= dayStart && a.startTime < dayEnd),
+    () => db.appointments.filter((a) => !a.removedAt && a.startTime >= dayStart && a.startTime < dayEnd),
     [tick, date, db.appointments.length]
   );
 
@@ -388,6 +388,11 @@ export function AppointmentDetail({
                   <Wallet className="mr-2 h-4 w-4" /> Registrar pago
                 </Button>
               ) : null}
+
+              {/* 2.3: eliminar SIEMPRE que el dueño quiera (cualquier estado).
+                  Diferencia con Cancelar: cancelar deja el registro como
+                  "CANCELLED" (historial); eliminar lo saca de la agenda. */}
+              <DeleteDialog disabled={busy} onConfirm={() => act(() => deleteAppointment(apptId, user.name), "Cita eliminada de la agenda").then(() => setMode("view"))} />
             </div>
           ) : (
             <div className="rounded-xl border border-ink/10 bg-cream p-3 text-sm text-ink-soft">
@@ -445,6 +450,40 @@ function CancelDialog({ disabled, onConfirm }: { disabled: boolean; onConfirm: (
             onClick={async () => { setBusy(true); try { await onConfirm(reason); setOpen(false); setReason(""); } finally { setBusy(false); } }}
           >
             Cancelar cita
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** 2.3: eliminación total de la cita (cualquier estado, siempre que el dueño
+ *  quiera). El registro queda con tombstone para que no resucite al sincronizar. */
+function DeleteDialog({ disabled, onConfirm }: { disabled: boolean; onConfirm: () => Promise<unknown> }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="outline" disabled={disabled} className="border-red-300 text-red-700 hover:bg-red-50">
+          <Trash2 className="mr-2 h-4 w-4" /> Eliminar
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader><DialogTitle>¿Eliminar esta cita de la agenda?</DialogTitle></DialogHeader>
+        <p className="text-sm text-ink-soft">
+          La cita desaparece de la agenda y del recuento (y la hora queda libre para otra reserva).
+          A diferencia de <b>Cancelar</b>, no queda registrada como anulada: se elimina por completo.
+          La acción se audita con todos los datos y avisa al barbero{"" /* y al cliente si aplica */}.
+        </p>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="outline" onClick={() => setOpen(false)}>Volver</Button>
+          <Button
+            disabled={busy}
+            className="bg-red-600 hover:bg-red-700 text-ivory"
+            onClick={async () => { setBusy(true); try { await onConfirm(); setOpen(false); } finally { setBusy(false); } }}
+          >
+            Eliminar definitivamente
           </Button>
         </div>
       </DialogContent>

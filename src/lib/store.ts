@@ -63,6 +63,7 @@ export type Appointment = {
   cancelReason: string | null;
   completedAt: string | null;
   updatedAt?: string; // sello de la última mutación (para sincronizar con otros dispositivos)
+  removedAt?: string | null; // 2.3 tombstone: cita eliminada por el dueño — la unión por id del sync no la resucita
   visitCounted?: boolean; // 2.0: la visita ya sumó a fidelización (dedupe exacto)
   /** 2.2: momento en que se envió el recordatorio anticipado de esta cita
    *  (para no repetirlo en cada ciclo del cerebro). */
