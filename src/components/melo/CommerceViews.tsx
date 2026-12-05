@@ -642,7 +642,28 @@ function ProductDialog({ product, onSave, onClose }: { product: Product; onSave:
                   const f = e.target.files?.[0];
                   if (!f) return;
                   const r = new FileReader();
-                  r.onload = () => { const v = String(r.result); setPhoto(v); setP({ ...p, photo: v }); };
+                  r.onload = () => {
+                    // FIX: comprimir SIEMPRE (máx 640px, JPEG 0.7) — una foto
+                    // cruda de 250 KB por producto rompía el límite del
+                    // localStorage en los celulares y la vitrina no cargaba.
+                    const src = String(r.result);
+                    const img = new Image();
+                    img.onload = () => {
+                      const max = 640;
+                      const scale = Math.min(1, max / Math.max(img.width, img.height));
+                      const canvas = document.createElement("canvas");
+                      canvas.width = Math.round(img.width * scale);
+                      canvas.height = Math.round(img.height * scale);
+                      const ctx = canvas.getContext("2d");
+                      if (!ctx) { setPhoto(src); setP({ ...p, photo: src }); return; }
+                      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                      const v = canvas.toDataURL("image/jpeg", 0.7);
+                      setPhoto(v);
+                      setP({ ...p, photo: v });
+                    };
+                    img.onerror = () => { setPhoto(src); setP({ ...p, photo: src }); };
+                    img.src = src;
+                  };
                   r.readAsDataURL(f);
                 }} />
               </label>

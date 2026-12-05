@@ -1038,6 +1038,27 @@ export function getBookingConfig(): BookingConfig {
  * Solo se usa cuando site.footerHoursMode === "AUTO": así el pie de página y el
  * hero nunca vuelven a desviarse de los horarios que gobiernan las reservas.
  */
+/** Fusiona rangos horarios solapados: ['09:00–21:00','10:00–21:00'] → ['09:00–21:00']. */
+function mergeRanges(segs: string[]): string[] {
+  const toMin = (t: string): number => {
+    const [h, m] = t.split(":").map(Number);
+    return (h || 0) * 60 + (m || 0);
+  };
+  const toHHMM = (min: number): string => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+  const ranges = segs
+    .map((s) => s.split("–"))
+    .filter((p) => p.length === 2)
+    .map(([a, b]) => [toMin(a), toMin(b)] as [number, number])
+    .sort((x, y) => x[0] - y[0]);
+  const out: Array<[number, number]> = [];
+  for (const r of ranges) {
+    const last = out[out.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else out.push([r[0], r[1]]);
+  }
+  return out.map(([a, b]) => `${toHHMM(a)}–${toHHMM(b)}`);
+}
+
 export function derivedFooterHours(): string[] {
   const db = getDB();
   // convención del resto del motor (getUTCDay): 0=domingo … 6=sábado.
@@ -1058,6 +1079,10 @@ export function derivedFooterHours(): string[] {
         if (!ventanas.includes(seg)) ventanas.push(seg);
       }
     }
+    // FIX: fusionar ventanas solapadas de varios barberos en un rango
+    // continuo — antes 3 barberos con 09–21/10–21 listaban 3 segmentos
+    // idénticos en el horario visible del cliente.
+    ventanas = mergeRanges(ventanas);
     // día bloqueado permanente para toda la barbería → cerrado
     if (ventanas.length === 0) continue;
     // próximos días bloqueados con motivo: se anotan
@@ -1122,13 +1147,42 @@ export function audit(entity: string, entityId: string, action: string, userName
       entity,
       entityId,
       action,
-      before: before === undefined ? null : before,
-      after: after === undefined ? null : after,
+      // FIX de peso: los logs jamás guardan imágenes base64 (una foto de
+      // 250 KB repetida en cientos de audits rompía el límite del
+      // localStorage en los celulares → la vitrina no cargaba). La
+      // auditoría registra QUÉ cambió, no duplica los datos.
+      before: before === undefined ? null : stripBlobs(before),
+      after: after === undefined ? null : stripBlobs(after),
       userName,
       createdAt: new Date().toISOString(),
     });
-    if (db.auditLogs.length > 800) db.auditLogs.length = 800;
+    if (db.auditLogs.length > 500) db.auditLogs.length = 500;
   });
+}
+
+/** Quita data:URLs (fotos) de un objeto de auditoría, dejando un marcador
+ *  ligero con el peso — suficiente para saber que había foto, sin arrastrarla. */
+function stripBlobs(value: unknown): unknown {
+  const s = JSON.stringify(value);
+  if (!s || !s.includes("data:")) return value;
+  try {
+    const cloned = JSON.parse(s) as unknown;
+    const walk = (o: unknown): void => {
+      if (typeof o !== "object" || o === null) return;
+      for (const k of Object.keys(o as Record<string, unknown>)) {
+        const v = (o as Record<string, unknown>)[k];
+        if (typeof v === "string" && v.startsWith("data:")) {
+          (o as Record<string, unknown>)[k] = `[foto ${(v.length / 1024) | 0} KB]`;
+        } else if (typeof v === "object" && v !== null) {
+          walk(v);
+        }
+      }
+    };
+    walk(cloned);
+    return cloned;
+  } catch {
+    return value;
+  }
 }
 
 export function pushNotification(
