@@ -130,7 +130,7 @@ function Onboarding({ client, onDone }: { client: Client; onDone: () => void }) 
 }
 
 // ============================================================ APP PRINCIPAL
-type ClientTab = "promos" | "booking" | "history" | "rewards" | "shop";
+type ClientTab = "promos" | "booking" | "history" | "rewards" | "shop" | "plans";
 
 export function ClientApp({ onExit }: { onExit: () => void }) {
   useMeloDB(); // refleja en vivo los cambios del dueño y de la barbería
@@ -157,7 +157,7 @@ export function ClientApp({ onExit }: { onExit: () => void }) {
     { id: "booking", label: "Reservar", icon: <CalendarDays className="h-4 w-4" /> },
     { id: "history", label: "Historial", icon: <HistoryIcon className="h-4 w-4" /> },
     { id: "rewards", label: "Beneficios", icon: <Gift className="h-4 w-4" /> },
-    { id: "shop", label: "Catálogo", icon: <ShoppingBag className="h-4 w-4" /> },
+    { id: "shop", label: "Vitrina", icon: <ShoppingBag className="h-4 w-4" /> },
   ];
 
   return (
@@ -250,6 +250,12 @@ export function ClientApp({ onExit }: { onExit: () => void }) {
         {tab === "history" ? <ClientHistory client={client} dark={dark} /> : null}
         {tab === "rewards" ? <ClientRewards client={client} dark={dark} onGo={setTab} onExit={onExit} /> : null}
         {tab === "shop" ? <ClientShop client={client} dark={dark} onGo={setTab} /> : null}
+        {tab === "plans" ? (
+          <div className="space-y-4 pb-8">
+            <h1 className="font-display text-xl font-bold">Membresías</h1>
+            <MembershipPlans client={client} dark={dark} />
+          </div>
+        ) : null}
       </main>
     </div>
   );
@@ -361,6 +367,11 @@ function PromosHome({ client, onGo, dark }: { client: Client; onGo: (t: ClientTa
           <div className="text-[11px] opacity-60">Elige barbero y hora</div>
         </button>
         <button onClick={() => onGo("shop")} className={cn("rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
+          <ShoppingBag className="h-5 w-5 text-brass" />
+          <div className="mt-2 font-display text-sm font-bold">Vitrina</div>
+          <div className="text-[11px] opacity-60">{db.products.filter((p) => p.active).length} productos · cuida tu corte</div>
+        </button>
+        <button onClick={() => onGo("plans")} className={cn("rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
           <Crown className="h-5 w-5 text-brass" />
           <div className="mt-2 font-display text-sm font-bold">Membresías</div>
           <div className="text-[11px] opacity-60">{membership ? "Tu plan activo" : "Vuélvete socio"}</div>

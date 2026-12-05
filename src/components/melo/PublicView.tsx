@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import {
   Scissors, CalendarDays, Clock, CheckCircle2, ChevronLeft, ChevronRight, Sparkles, Camera,
   Phone, MapPin, Settings, Star, Heart, MessageCircle, Play, ChevronDown, Send, Smartphone,
+  ShoppingBag,
 } from "lucide-react";
 
 // ============================================================ WIZARD
@@ -828,6 +829,7 @@ export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; 
 
   const services = db.services.filter((s) => s.active && !s.removedAt);
   const barbers = db.barbers.filter((b) => b.active && !b.removedAt);
+  const products = db.products.filter((p) => p.active && p.stock > 0); // vitrina visible en la pública
 
   // pantalla de reseña directa: ocupa toda la vista (sin el sitio detrás)
   if (reviewFor) {
@@ -849,6 +851,13 @@ export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; 
               <Button variant="outline" className="border-brass text-brass-dark hover:bg-brass/10" onClick={() => setSocialOpen(!socialOpen)}>
                 <Sparkles className="mr-2 h-4 w-4" /> {socialOpen ? "Ver reservas" : "Ver comunidad"}
               </Button>
+            ) : null}
+            {products.length > 0 ? (
+              <a href="#vitrina" className="hidden sm:inline-flex">
+                <Button variant="outline" className="border-brass text-brass-dark hover:bg-brass/10">
+                  <ShoppingBag className="mr-2 h-4 w-4" /> Vitrina
+                </Button>
+              </a>
             ) : null}
             <a href="#reservar" className="hidden sm:inline-flex">
               <Button variant="outline" className="border-brass text-brass-dark hover:bg-brass/10">Reservar cita</Button>
@@ -1021,6 +1030,44 @@ export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; 
                     </button>
                   );
                 })}
+              </div>
+            </div>
+          </section>
+        ) : null}
+
+        {/* VITRINA DE PRODUCTOS (visible solo con catálogo activo) */}
+        {products.length > 0 ? (
+          <section id="vitrina" className="border-b border-ink/10 bg-ivory/50">
+            <div className="mx-auto max-w-6xl px-4 py-12">
+              <div className="mb-6">
+                <h2 className="font-display text-3xl font-bold">Vitrina</h2>
+                <p className="mt-1 text-ink-soft">Productos para el cuidado de tu corte y barba — pregunta por ellos en la barbería o resérvalos con tu cita.</p>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {products.map((p) => (
+                  <div key={p.id} className="group overflow-hidden rounded-2xl border border-ink/10 bg-ivory shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+                    {p.photo ? (
+                      <img src={p.photo} alt={p.name} className="h-40 w-full object-cover transition group-hover:scale-[1.02]" />
+                    ) : (
+                      <div className="flex h-40 w-full items-center justify-center bg-cream">
+                        <ShoppingBag className="h-9 w-9 text-ink/20" />
+                      </div>
+                    )}
+                    <div className="p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-display text-base font-semibold leading-tight">{p.name}</h3>
+                        <span className="whitespace-nowrap font-display text-lg font-bold text-melo">{cop(p.price)}</span>
+                      </div>
+                      <p className="mt-1 line-clamp-2 min-h-10 text-sm text-ink-soft">{p.description || p.brand}</p>
+                      <div className="mt-3 flex items-center justify-between">
+                        <Chip className={p.stock > 3 ? "border-good/40 text-good" : "border-melo/40 text-melo-dark"}>
+                          {p.stock > 3 ? "Disponible" : `Solo ${p.stock} en stock`}
+                        </Chip>
+                        {p.brand ? <span className="text-xs text-ink-soft">{p.brand}</span> : null}
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           </section>
