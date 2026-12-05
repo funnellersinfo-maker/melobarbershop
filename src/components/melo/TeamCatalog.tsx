@@ -1,5 +1,6 @@
 "use client";
 // Catálogo de servicios, Equipo (perfiles con foto, códigos, permisos) y auditoría.
+import type React from "react";
 import { useEffect, useMemo, useState } from "react";
 import { cop } from "@/lib/money";
 import { DIAS, fmtDateMedium, timeHMInBogota, parseHM } from "@/lib/time";
@@ -102,12 +103,16 @@ export function CatalogView() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {services.map((s) => (
-                <TableRow key={s.id} className={cn(!s.active && "opacity-60")}>
+              {services.map((s, i) => (
+                <TableRow key={s.id} style={{ "--i": i % 12 } as React.CSSProperties} className={cn(!s.active && "opacity-60")}>
                   <TableCell className="font-medium">{s.name}</TableCell>
-                  <TableCell className="max-w-72 text-sm text-ink-soft">{s.description ?? "—"}</TableCell>
-                  <TableCell className="text-right font-semibold tabular-nums">{cop(s.price)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{s.durationMin} min</TableCell>
+                  <TableCell className="max-w-72 text-sm text-ink-soft">
+                    <span className="line-clamp-2 whitespace-normal" title={s.description ?? "—"}>
+                      {s.description ?? "—"}
+                    </span>
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-right font-semibold tabular-nums">{cop(s.price)}</TableCell>
+                  <TableCell className="whitespace-nowrap text-right tabular-nums">{s.durationMin} min</TableCell>
                   <TableCell>
                     <span className={cn("rounded-full border px-2 py-0.5 text-[11px]", s.active ? "bg-good/15 text-good border-good/40" : "bg-ink/10 text-ink-soft border-ink/30")}>
                       {s.active ? "activo" : "inactivo"}

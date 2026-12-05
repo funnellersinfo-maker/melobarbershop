@@ -4,6 +4,7 @@
 // (recompensas), membresías y socios, vitrina de productos, promociones del
 // carrusel de la app y campañas de marketing segmentadas.
 
+import type React from "react";
 import { useEffect, useState } from "react";
 import {
   getDB, mutateDB, audit, cuid, getAdminData, effectiveFooterHours, getSession,
@@ -398,8 +399,8 @@ export function MembershipsView() {
           </Button>
         </div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {plans.map((p) => (
-            <div key={p.id} className={cn("rounded-2xl border-2 bg-ivory p-4 shadow-sm", !p.active && "opacity-60")} style={{ borderColor: p.color }}>
+          {plans.map((p, i) => (
+            <div key={p.id} style={{ "--i": i, borderColor: p.color } as React.CSSProperties} className={cn("melo-anim melo-lift rounded-2xl border-2 bg-ivory p-4 shadow-sm", !p.active && "opacity-60")}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Crown className="h-5 w-5" style={{ color: p.color }} />
@@ -579,8 +580,8 @@ export function ProductsView() {
         <EmptyState title="Vitrina vacía" sub="Agrega productos para que los clientes los vean en su app." />
       ) : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {products.map((p) => (
-            <div key={p.id} className={cn("rounded-2xl border border-ink/10 bg-ivory p-4 shadow-sm", !p.active && "opacity-60")}>
+          {products.map((p, i) => (
+            <div key={p.id} style={{ "--i": i } as React.CSSProperties} className={cn("melo-pop melo-lift rounded-2xl border border-ink/10 bg-ivory p-4 shadow-sm", !p.active && "opacity-60")}>
               <div className="flex gap-3">
                 {p.photo ? <img src={p.photo} alt={p.name} className="h-20 w-20 rounded-xl object-cover" />
                   : <div className="flex h-20 w-20 items-center justify-center rounded-xl bg-cream"><Package className="h-7 w-7 text-ink/20" /></div>}

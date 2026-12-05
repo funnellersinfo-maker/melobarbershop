@@ -244,3 +244,80 @@ main,
 footer {
   overflow-x: clip;
 }
+
+
+/* ===================== 2.5 MOTION GRAPHICS =====================
+   Entradas suaves y tarjetas con vida en TODA la plataforma (PC, tablet,
+   móvil). Todo respeta prefers-reduced-motion: quien pida calma, calma. */
+@keyframes melo-fade-up {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes melo-pop-in {
+  0% { opacity: 0; transform: scale(0.92); }
+  60% { opacity: 1; transform: scale(1.02); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes melo-slide-in {
+  from { opacity: 0; transform: translateX(-10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes melo-shimmer {
+  from { background-position: -200% 0; }
+  to { background-position: 200% 0; }
+}
+
+/* elementos que entran animados: cualquier vista puede usar
+   .melo-anim (fade-up) o .melo-pop (pop-in) con --i = índice para el
+   stagger (retardo escalonado). */
+.melo-anim {
+  animation: melo-fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+.melo-pop {
+  animation: melo-pop-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--i, 0) * 70ms);
+}
+.melo-slide {
+  animation: melo-slide-in 0.35s ease-out both;
+  animation-delay: calc(var(--i, 0) * 50ms);
+}
+
+/* tarjetas con vida: levantarse al tocarlas/pasar por encima */
+.melo-lift {
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s;
+  will-change: transform;
+}
+.melo-lift:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 10px 24px -12px rgba(28, 23, 16, 0.28);
+}
+@media (hover: none) {
+  .melo-lift:active {
+    transform: scale(0.98);
+  }
+}
+
+/* fila de tabla que se presenta sola */
+[data-slot="table-row"] {
+  animation: melo-fade-up 0.3s ease-out both;
+}
+
+/* barras de progreso que llenan con vida */
+.melo-fill {
+  animation: melo-fill-bar 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: left;
+}
+@keyframes melo-fill-bar {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+/* quien pida calma (reduced motion), calma */
+@media (prefers-reduced-motion: reduce) {
+  .melo-anim, .melo-pop, .melo-slide, .melo-lift, .melo-fill,
+  [data-slot="table-row"] {
+    animation: none !important;
+    transition: none !important;
+  }
+}

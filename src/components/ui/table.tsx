@@ -83,7 +83,13 @@ function TableCell({ className, ...props }: React.ComponentProps<"td">) {
     <td
       data-slot="table-cell"
       className={cn(
-        "p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
+        // 2.5 FIX de solapes: sin nowrap por defecto — el texto envuelve en
+        // vez de empujar la celda encima de las demás columnas (caso Total
+        // Look Omega/Alfa: descripción larga pisando precio/duración/chip).
+        // Para mantener filas compactas donde el texto ES corto, las tablas
+        // existentes ya usan whitespace-nowrap en la celda concreta si lo
+        // necesitan.
+        "p-2 align-top [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
         className
       )}
       {...props}

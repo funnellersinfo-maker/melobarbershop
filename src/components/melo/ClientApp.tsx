@@ -6,6 +6,7 @@
 // historial, beneficios/fidelización y catálogo (servicios, membresías,
 // vitrina). Misma fuente de verdad que el panel y el portal público.
 
+import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   getDB, getAdminData, mutateDB, effectiveFooterHours, type SessionUser, type Barber, type Service, type Client,
@@ -364,17 +365,17 @@ function PromosHome({ client, onGo, dark }: { client: Client; onGo: (t: ClientTa
 
       {/* accesos rápidos */}
       <div className="grid grid-cols-2 gap-3">
-        <button onClick={() => onGo("booking")} className={cn("rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
+        <button onClick={() => onGo("booking")} className={cn("melo-anim melo-lift rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
           <CalendarDays className="h-5 w-5 text-brass" />
           <div className="mt-2 font-display text-sm font-bold">Reservar cita</div>
           <div className="text-[11px] opacity-60">Elige barbero y hora</div>
         </button>
-        <button onClick={() => onGo("shop")} className={cn("rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
+        <button onClick={() => onGo("shop")} className={cn("melo-anim melo-lift rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
           <ShoppingBag className="h-5 w-5 text-brass" />
           <div className="mt-2 font-display text-sm font-bold">Vitrina</div>
           <div className="text-[11px] opacity-60">{shopItems.length} productos · cuida tu corte</div>
         </button>
-        <button onClick={() => onGo("plans")} className={cn("rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
+        <button onClick={() => onGo("plans")} className={cn("melo-anim melo-lift rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
           <Crown className="h-5 w-5 text-brass" />
           <div className="mt-2 font-display text-sm font-bold">Membresías</div>
           <div className="text-[11px] opacity-60">{membership ? "Tu plan activo" : "Vuélvete socio"}</div>
@@ -391,10 +392,10 @@ function PromosHome({ client, onGo, dark }: { client: Client; onGo: (t: ClientTa
             </button>
           </div>
           <div className="-mx-4 flex gap-3 overflow-x-auto no-scrollbar px-4 pb-1">
-            {shopItems.slice(0, 6).map((p) => {
+            {shopItems.slice(0, 6).map((p, idx) => {
               const price = membership ? Math.round(p.price * (1 - membership.shopDiscountPct / 100)) : p.price;
               return (
-                <button key={p.id} onClick={() => onGo("shop")} className={cn("w-44 shrink-0 overflow-hidden rounded-2xl border text-left transition active:scale-[0.97]", card)}>
+                <button key={p.id} onClick={() => onGo("shop")} style={{ "--i": idx } as React.CSSProperties} className={cn("melo-pop w-44 shrink-0 overflow-hidden rounded-2xl border text-left transition active:scale-[0.97]", card)}>
                   {p.photo ? (
                     <img src={p.photo} alt={p.name} className="h-40 w-full object-cover" />
                   ) : (
