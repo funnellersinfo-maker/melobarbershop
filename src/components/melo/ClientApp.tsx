@@ -137,14 +137,15 @@ type ClientTab = "promos" | "booking" | "history" | "rewards" | "shop" | "plans"
 export function ClientApp({ onExit }: { onExit: () => void }) {
   useMeloDB(); // refleja en vivo los cambios del dueño y de la barbería
   // 2.6 — TIEMPO REAL admin→cliente: bajarse YA los cambios del panel al
-  // abrir la app, al volver a primer plano y cada 12 s con la app abierta.
+  // abrir la app, al volver a primer plano y cada 7 s con la app abierta
+  // (2.7: el dueño abre/cierra el día con pushNow → el cliente lo ve en ≤7 s).
   // Cada cita queda intrínsecamente conectada con el dashboard del cliente.
   useEffect(() => {
     void pullNow();
     const onFocus = () => void pullNow();
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
-    const t = window.setInterval(() => { void pullNow(); }, 12_000);
+    const t = window.setInterval(() => { void pullNow(); }, 7_000);
     return () => {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);

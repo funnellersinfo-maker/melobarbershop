@@ -571,7 +571,9 @@ function BarberProfileEditor({ barber, onChanged }: { barber: ReturnType<typeof 
     setBusy(true);
     try {
       const media = [] as Array<{ type: "IMAGE" | "VIDEO"; src: string }>;
-      for (const f of Array.from(files).slice(0, 4)) {
+      // 2.7: SIN límite — sube TODAS las fotos de cortes que quiera.
+      // Solo un tope de seguridad absurdo (200) para proteger el navegador.
+      for (const f of Array.from(files).slice(0, 200)) {
         const isVideo = f.type.startsWith("video/");
         const src = await compressFile(f, isVideo);
         media.push({ type: isVideo ? "VIDEO" : "IMAGE", src });
@@ -650,7 +652,7 @@ function BarberProfileEditor({ barber, onChanged }: { barber: ReturnType<typeof 
           <Input value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Descripción del trabajo (opcional)" />
           <label className="cursor-pointer">
             <span className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-brass/50 bg-brass/5 px-3 py-3 text-sm font-medium text-brass-dark hover:bg-brass/10">
-              <Plus className="h-4 w-4" /> <Video className="h-4 w-4" /> <ImageIcon className="h-4 w-4" /> Subir fotos o videos
+              <Plus className="h-4 w-4" /> <Video className="h-4 w-4" /> <ImageIcon className="h-4 w-4" /> Subir todas tus fotos y videos (sin límite)
             </span>
             <input type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => uploadPost(e.target.files)} disabled={busy} />
           </label>

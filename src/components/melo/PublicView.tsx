@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getAdminData, getDB, deviceId, effectiveFooterHours, mutateDB, type Barber, type Service, type Post, type Comment } from "@/lib/store";
 import { slotsForService, createAppointment } from "@/lib/engines/booking";
+import { pullNow } from "@/lib/sync";
 import { cop } from "@/lib/money";
 import { DIAS_CORTOS, MESES_CORTOS, dateKeyInBogota, partsInBogota, addDaysKey } from "@/lib/time";
 import { BrandLockup, PoleStripe, Chip, Logo, SectionTitle, useMeloDB } from "@/components/melo/ui";
@@ -438,8 +439,11 @@ function HeroLogoMobile() {
 // ============================================================ PERFIL PÚBLICO DE BARBERO
 function BarberPublicProfile({ barber, onBack }: { barber: Barber; onBack: () => void }) {
   const [, force] = useState(0);
+  const [zoom, setZoom] = useState<{ src: string; i: number; total: number } | null>(null); // 2.7: lightbox de galería
   const db = getDB();
   const posts = db.posts.filter((p) => p.barberId === barber.id && !p.hidden && !p.removedAt);
+  // 2.7 — GALERÍA: TODAS las fotos de sus trabajos (sin límite) en un mosaico
+  const gallery = posts.flatMap((p) => p.media.map((m) => ({ src: m.src, type: m.type })));
   const reviews = db.comments.filter((c) => c.barberId === barber.id && c.postId === null && !c.hidden && c.rating);
   const avg = reviews.length ? reviews.reduce((s, c) => s + (c.rating ?? 0), 0) / reviews.length : 0;
   const stars = avg ? Math.round(avg * 10) / 10 : 0;
@@ -489,6 +493,39 @@ function BarberPublicProfile({ barber, onBack }: { barber: Barber; onBack: () =>
           {barber.bio ? <p className="mt-4 text-sm leading-relaxed text-ink-soft">{barber.bio}</p> : null}
         </div>
 
+        {/* 2.7 — GALERÍA DISRUPTIVA: mosaico con TODAS las fotos de sus cortes */}
+        {gallery.length > 0 ? (
+          <div className="mt-6">
+            <div className="mb-3 flex items-center justify-between">
+              <h4 className="font-display text-xl font-bold">Galería de cortes</h4>
+              <span className="rounded-full border border-brass/40 bg-brass/10 px-3 py-1 text-xs font-semibold text-brass-dark">
+                ✨ {gallery.length} {gallery.length === 1 ? "corte" : "cortes"}
+              </span>
+            </div>
+            {/* mosaico masonry: columnas CSS — cada foto conserva su forma real */}
+            <div className="[column-count:2] gap-2 [column-fill:balance] sm:[column-count:3]">
+              {gallery.map((m, i) => (
+                <button
+                  key={i}
+                  onClick={() => setZoom({ src: m.src, i, total: gallery.length })}
+                  className="group relative mb-2 block w-full overflow-hidden rounded-2xl ring-1 ring-brass/20 transition hover:ring-brass/60"
+                  aria-label={`Ver foto ${i + 1} de ${gallery.length}`}
+                >
+                  {m.type === "VIDEO" ? (
+                    <video src={m.src} muted playsInline preload="metadata" className="w-full object-cover" />
+                  ) : (
+                    <img src={m.src} alt={`Corte ${i + 1}`} loading="lazy" className="w-full object-cover transition duration-300 group-hover:scale-[1.03]" />
+                  )}
+                  <span className="pointer-events-none absolute inset-0 bg-gradient-to-t from-ink/25 via-transparent to-transparent opacity-0 transition group-hover:opacity-100" />
+                  <span className="pointer-events-none absolute bottom-1.5 right-2 rounded-full bg-ink/70 px-2 py-0.5 text-[10px] font-medium text-ivory opacity-0 transition group-hover:opacity-100">
+                    {m.type === "VIDEO" ? "▶ video" : "🔍 ver"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         {/* publicaciones */}
         <div className="mt-6">
           <h4 className="mb-3 font-display text-xl font-bold">Sus trabajos</h4>
@@ -500,10 +537,24 @@ function BarberPublicProfile({ barber, onBack }: { barber: Barber; onBack: () =>
             <div className="grid gap-4">
               {posts.map((post) => (
                 <div key={post.id} className="overflow-hidden rounded-2xl border border-ink/10 bg-ivory shadow-sm">
-                  {post.media[0]?.type === "VIDEO" ? (
-                    <video src={post.media[0].src} controls playsInline preload="none" className="max-h-96 w-full bg-ink object-contain" />
-                  ) : post.media[0] ? (
-                    <img src={post.media[0].src} alt={post.caption || "Trabajo de barbería"} loading="lazy" className="max-h-96 w-full object-cover" />
+                  {/* el post muestra TODAS sus fotos en carrusel simple */}
+                  {post.media.length > 0 ? (
+                    <div className={"flex snap-x snap-mandatory overflow-x-auto" + (post.media[0]?.type === "VIDEO" ? "" : "")}>
+                      {post.media.map((m, i) => (
+                        <div key={i} className="relative w-full shrink-0 snap-center">
+                          {m.type === "VIDEO" ? (
+                            <video src={m.src} controls playsInline preload="none" className="max-h-96 w-full bg-ink object-contain" />
+                          ) : (
+                            <img src={m.src} alt={`${post.caption || "Trabajo"} — foto ${i + 1}`} loading="lazy" className="max-h-96 w-full object-cover" onClick={() => setZoom({ src: m.src, i: 0, total: post.media.length })} />
+                          )}
+                        </div>
+                      ))}
+                      {post.media.length > 1 ? (
+                        <span className="pointer-events-none absolute right-2 top-2 rounded-full bg-ink/70 px-2 py-0.5 text-[10px] font-medium text-ivory">
+                          ↔ {post.media.length} fotos — desliza
+                        </span>
+                      ) : null}
+                    </div>
                   ) : null}
                   <div className="p-4">
                     {post.caption ? <p className="text-sm text-ink">{post.caption}</p> : null}
@@ -550,6 +601,26 @@ function BarberPublicProfile({ barber, onBack }: { barber: Barber; onBack: () =>
             ))}
           </div>
         </div>
+
+        {/* 2.7 — LIGHTBOX: foto a pantalla completa, elegante, se cierra al tocar */}
+        {zoom ? (
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/95 p-4 backdrop-blur-sm"
+            onClick={() => setZoom(null)}
+          >
+            <img src={zoom.src} alt={`Foto ${zoom.i + 1} de ${zoom.total}`} className="max-h-[88vh] max-w-full rounded-2xl object-contain shadow-2xl ring-1 ring-brass/30" />
+            <button
+              className="absolute right-4 top-4 rounded-full bg-white/10 px-3 py-1.5 text-sm font-medium text-ivory hover:bg-white/20"
+              onClick={() => setZoom(null)}
+              aria-label="Cerrar"
+            >
+              ✕
+            </button>
+            <span className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-white/10 px-4 py-1.5 text-xs font-medium text-ivory/90">
+              foto {zoom.i + 1} / {zoom.total} · toca para cerrar
+            </span>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -808,6 +879,21 @@ function ReviewDirectView({ barber, onExit }: { barber: Barber; onExit: () => vo
 // ============================================================ VISTA PÚBLICA
 export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; onOpenClientApp?: () => void }) {
   useMeloDB(); // el sitio público refleja en vivo los barberos/servicios que el dueño guarda
+  // 2.7 — TIEMPO REAL dueño→público: bajarse los cambios al montar, al
+  // volver a primer plano y cada 10 s: si el dueño abre/cierra un día, el
+  // wizard de reservas lo refleja sin que nadie recargue la página.
+  useEffect(() => {
+    void pullNow();
+    const onFocus = () => void pullNow();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    const t = window.setInterval(() => { void pullNow(); }, 10_000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+      window.clearInterval(t);
+    };
+  }, []);
   const admin = getAdminData();
   const db = getDB();
   const site = admin.site;

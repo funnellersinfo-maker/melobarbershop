@@ -483,6 +483,17 @@ export function notifyLocalChange() {
   schedulePush();
 }
 
+/** Sube YA los cambios locales al servidor, sin esperar el debounce.
+ *  La usan los cambios que el cliente DEBE ver al instante (aperturas y
+ *  cierres de día): sin esto, el dueño ve su toggle "guardado" pero el
+ *  cambio viaja recién ~1 s después — y si la pestaña se cierra antes,
+ *  nunca viaja. */
+export function pushNow(): Promise<void> {
+  if (!started || !booted) return Promise.resolve();
+  if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; }
+  return push();
+}
+
 /** Arranca la sincronización (una sola vez por pestaña). */
 /** Bajar YA los cambios del servidor (merge + refresco de UI).
  *  La usa la app del cliente para ver en el instante lo que el panel
