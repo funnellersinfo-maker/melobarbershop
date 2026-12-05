@@ -12,6 +12,7 @@ import {
   getDB, getAdminData, mutateDB, effectiveFooterHours, type SessionUser, type Barber, type Service, type Client,
 } from "@/lib/store";
 import { useMeloDB, Logo } from "@/components/melo/ui";
+import { pullNow } from "@/lib/sync";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -135,6 +136,21 @@ type ClientTab = "promos" | "booking" | "history" | "rewards" | "shop" | "plans"
 
 export function ClientApp({ onExit }: { onExit: () => void }) {
   useMeloDB(); // refleja en vivo los cambios del dueño y de la barbería
+  // 2.6 — TIEMPO REAL admin→cliente: bajarse YA los cambios del panel al
+  // abrir la app, al volver a primer plano y cada 12 s con la app abierta.
+  // Cada cita queda intrínsecamente conectada con el dashboard del cliente.
+  useEffect(() => {
+    void pullNow();
+    const onFocus = () => void pullNow();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    const t = window.setInterval(() => { void pullNow(); }, 12_000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+      window.clearInterval(t);
+    };
+  }, []);
   const client = currentClient();
   const { dark, toggle } = useClientTheme();
   const [tab, setTab] = useState<ClientTab>("promos");
@@ -162,7 +178,9 @@ export function ClientApp({ onExit }: { onExit: () => void }) {
   ];
 
   return (
-    <div className={cn("min-h-screen pb-24", dark ? "bg-[#15100c] text-cream" : "bg-cream text-ink")}>
+    <div className={cn("relative min-h-screen pb-24", dark ? "bg-[#15100c] text-cream" : "bg-cream text-ink")}>
+      {/* 2.6 — dopamina: elementos de barbería flotando de fondo */}
+      <MeloDrift dark={dark} />
       {/* ===== encabezado con marca, tema y salir ===== */}
       <header className={cn("sticky top-0 z-20 border-b px-4 pt-3 backdrop-blur", dark ? "border-brass/20 bg-[#15100c]/90" : "border-ink/10 bg-cream/90")}>
         <div className="mx-auto flex max-w-md items-center justify-between">
@@ -365,17 +383,17 @@ function PromosHome({ client, onGo, dark }: { client: Client; onGo: (t: ClientTa
 
       {/* accesos rápidos */}
       <div className="grid grid-cols-2 gap-3">
-        <button onClick={() => onGo("booking")} className={cn("melo-anim melo-lift rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
+        <button onClick={() => onGo("booking")} className={cn("melo-magic melo-anim melo-lift rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
           <CalendarDays className="h-5 w-5 text-brass" />
           <div className="mt-2 font-display text-sm font-bold">Reservar cita</div>
           <div className="text-[11px] opacity-60">Elige barbero y hora</div>
         </button>
-        <button onClick={() => onGo("shop")} className={cn("melo-anim melo-lift rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
+        <button onClick={() => onGo("shop")} className={cn("melo-magic melo-anim melo-lift rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
           <ShoppingBag className="h-5 w-5 text-brass" />
           <div className="mt-2 font-display text-sm font-bold">Vitrina</div>
           <div className="text-[11px] opacity-60">{shopItems.length} productos · cuida tu corte</div>
         </button>
-        <button onClick={() => onGo("plans")} className={cn("melo-anim melo-lift rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
+        <button onClick={() => onGo("plans")} className={cn("melo-magic melo-anim melo-lift rounded-2xl border p-4 text-left transition active:scale-[0.97]", card)}>
           <Crown className="h-5 w-5 text-brass" />
           <div className="mt-2 font-display text-sm font-bold">Membresías</div>
           <div className="text-[11px] opacity-60">{membership ? "Tu plan activo" : "Vuélvete socio"}</div>
@@ -395,7 +413,7 @@ function PromosHome({ client, onGo, dark }: { client: Client; onGo: (t: ClientTa
             {shopItems.slice(0, 6).map((p, idx) => {
               const price = membership ? Math.round(p.price * (1 - membership.shopDiscountPct / 100)) : p.price;
               return (
-                <button key={p.id} onClick={() => onGo("shop")} style={{ "--i": idx } as React.CSSProperties} className={cn("melo-pop w-44 shrink-0 overflow-hidden rounded-2xl border text-left transition active:scale-[0.97]", card)}>
+                <button key={p.id} onClick={() => onGo("shop")} style={{ "--i": idx } as React.CSSProperties} className={cn("melo-magic melo-float melo-pop w-44 shrink-0 overflow-hidden rounded-2xl border text-left transition active:scale-[0.97]", card)}>
                   {p.photo ? (
                     <img src={p.photo} alt={p.name} className="h-40 w-full object-cover" />
                   ) : (
@@ -1201,3 +1219,42 @@ function CustomMembershipBuilder({ client, dark }: { client: Client; dark: boole
   );
 }
 
+
+
+// ============================================================ 2.6 — DOPAMINA
+/** Elementos de barbería flotando lento de fondo (tijeras, navaja, peine,
+ *  brocha, estrella): pura atmósfera mágica, sin estorbar la lectura.
+ *  Posiciones/tiempos pseudoaleatorios por índice para que nunca dos
+ *  elementos sigan la misma ruta. Desaparece con prefers-reduced-motion. */
+const DRIFT_ICONS = ["✂", "⭐", "🪒", "🧴", "💈", "✨"];
+function MeloDrift({ dark }: { dark: boolean }) {
+  const items = Array.from({ length: 9 }, (_, i) => {
+    const seed = (i * 37) % 100;
+    return {
+      left: `${(seed * 0.97) % 100}%`,
+      bottom: `${-(8 + ((seed * 13) % 40))}vh`,
+      size: 14 + ((seed * 7) % 26),
+      dur: `${16 + ((seed * 11) % 18)}s`,
+      delay: `${-(seed % 20)}s`,
+    };
+  });
+  return (
+    <div className="melo-drift" aria-hidden="true">
+      {items.map((it, i) => (
+        <span
+          key={i}
+          style={{
+            left: it.left,
+            bottom: it.bottom,
+            fontSize: it.size,
+            animationDuration: it.dur,
+            animationDelay: it.delay,
+            color: dark ? "rgba(176,141,87,.10)" : undefined,
+          }}
+        >
+          {DRIFT_ICONS[i % DRIFT_ICONS.length]}
+        </span>
+      ))}
+    </div>
+  );
+}

@@ -766,7 +766,7 @@ export function seedAdminData(): AdminData {
       businessName: "MELO BARBERSHOP",
       footerTagline: "Más que un corte, una experiencia. Barbería clásica con estándar moderno.",
       footerPhone: "+57 321 367 2594",
-      footerAddress: "Calle de la Barbería, Bogotá",
+      footerAddress: "Cra 14 #104-46 sur, Brazuelos, Usme",
       footerEmail: "",
       footerWhatsapp: "573213672594",
       footerHours: ["Martes a sábado", "10:00–13:00 · 14:00–19:00", "Domingo y lunes: cerrado"],
@@ -973,6 +973,18 @@ export function getDB(): DB {
   }
   return memDb;
 }
+
+
+    // 2.6 — dirección real de la barbería (el placeholder "Calle de la
+    // Barbería, Bogotá" del seed viejo se corrige en vivo UNA sola vez:
+    // solo se reemplaza si aún no se personalizó a otra dirección real).
+    if (memDb && typeof memDb === "object") {
+      const adm = getAdminData();
+      if (adm.site.footerAddress === "Calle de la Barbería, Bogotá") {
+        adm.site.footerAddress = "Cra 14 #104-46 sur, Brazuelos, Usme";
+        saveAdminData(adm);
+      }
+    }
 
 export function getAdminData(): AdminData {
   if (!memAdmin) {

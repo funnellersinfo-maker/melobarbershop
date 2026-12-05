@@ -6,7 +6,7 @@ import {
 } from "@/lib/store";
 import {
   dateKeyInBogota, dayOfWeekInBogota, dayStartUtc, bogotaToUtc, parseHM, hm,
-  minutesInBogota, overlaps, todayKey,
+  minutesInBogota, overlaps, todayKey, timeHMInBogota,
 } from "@/lib/time";
 import { getAdminData } from "@/lib/store";
 import { registerCompletedVisit } from "@/lib/engines/clients";
@@ -340,6 +340,22 @@ export function changeStatus(apptId: string, to: AppointmentStatus, actorName: s
   if (to === "CANCELLED" && admin.notif.notifyOnCancel) {
     pushNotification("OWNER", "appointment.cancelled", "❌ Cita cancelada", `${appt.code} · ${service?.name} · ${appt.clientName} · motivo: ${updated.cancelReason}`);
     pushNotification(appt.barberId, "appointment.cancelled", "❌ Cita cancelada", `${appt.code} · ${service?.name} · ${appt.clientName}`);
+  }
+  // 2.6 — TIEMPO REAL para el cliente: su cita y su historial se conectan
+  // con el panel en vivo. Si su cita cambia de estado y él está registrado,
+  // se le avisa AL INSTANTE en su campana (la app del cliente hace pull al
+  // volver a primer plano y cada pocos segundos).
+  if (appt.clientId && to !== "CONFIRMED") {
+    const cuando = `${dateKeyInBogota(new Date(appt.startTime))} ${timeHMInBogota(new Date(appt.startTime))}`;
+    if (to === "CANCELLED") {
+      pushNotification(`CLIENT:${appt.clientId}`, "appointment.cancelled", "❌ Tu cita fue cancelada", `Tu cita ${appt.code} del ${cuando} fue cancelada${updated.cancelReason ? ` (${updated.cancelReason})` : ""}. Reserva de nuevo o escríbenos por WhatsApp.`);
+    } else if (to === "NO_SHOW") {
+      pushNotification(`CLIENT:${appt.clientId}`, "appointment.noshow", "⚠️ Tu cita quedó en ausencia", `Tu cita ${appt.code} del ${cuando} quedó marcada como ausencia. ¿Viniste? Avísanos y la reabrimos.`);
+    } else if (to === "COMPLETED") {
+      pushNotification(`CLIENT:${appt.clientId}`, "appointment.completed", "✂️ ¡Servicio completado!", `Tu cita ${appt.code} del ${cuando} quedó completada. ¡Gracias por visitarnos! Ya suma a tus recompensas.`);
+    } else if (to === "IN_ATTENTION") {
+      pushNotification(`CLIENT:${appt.clientId}`, "appointment.inattention", "🪑 Te están atendiendo", `Tu cita ${appt.code} del ${cuando} pasó a "en atención".`);
+    }
   }
   if (to === "CONFIRMED") {
     pushNotification(appt.barberId, "appointment.confirmed", "✅ Cita confirmada", `${appt.code} · ${service?.name} · ${appt.clientName}`);

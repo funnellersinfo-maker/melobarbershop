@@ -484,6 +484,13 @@ export function notifyLocalChange() {
 }
 
 /** Arranca la sincronización (una sola vez por pestaña). */
+/** Bajar YA los cambios del servidor (merge + refresco de UI).
+ *  La usa la app del cliente para ver en el instante lo que el panel
+ *  admin acaba de cambiar (cancelaciones, estados, precios, dirección). */
+export function pullNow(): Promise<boolean> {
+  return pull();
+}
+
 export function startSync() {
   if (started || typeof window === "undefined") return;
   started = true;

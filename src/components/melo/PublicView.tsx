@@ -878,6 +878,26 @@ export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; 
       <main className="flex-1">
         {/* HERO */}
         <section className="relative overflow-hidden border-b border-ink/10">
+          {/* 2.6 — dopamina: barbería mágica flotando en el hero */}
+          <div className="melo-drift" aria-hidden="true">
+            {Array.from({ length: 10 }, (_, i) => {
+              const seed = (i * 53) % 100;
+              return (
+                <span
+                  key={i}
+                  style={{
+                    left: `${(seed * 0.93) % 100}%`,
+                    bottom: `${-(10 + ((seed * 17) % 50))}vh`,
+                    fontSize: 16 + ((seed * 7) % 30),
+                    animationDuration: `${18 + ((seed * 13) % 20)}s`,
+                    animationDelay: `${-(seed % 22)}s`,
+                  }}
+                >
+                  {["✂", "⭐", "🪒", "🧴", "💈", "✨"][i % 6]}
+                </span>
+              );
+            })}
+          </div>
           {site.heroMediaMode === "VIDEO" && site.heroMedia[0]?.src ? (
             <video
               src={site.heroMedia[0].src}

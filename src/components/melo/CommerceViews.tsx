@@ -558,7 +558,10 @@ export function ProductsView() {
       if (i >= 0) d.products[i] = { ...p, updatedAt: now };
       else d.products.push({ ...p, updatedAt: now });
     });
-    audit("PRODUCT", p.id, "UPDATE", "Panel", null, p);
+    // 2.6: el audit recibe una copia SIN foto — la foto ya viaja en el
+    // producto; duplicarla en el audit infló el estado a 6.4MB (vitrina
+    // rota en móviles). El audit registra QUÉ cambió, no repite el peso.
+    audit("PRODUCT", p.id, "UPDATE", "Panel", null, { ...p, photo: p.photo ? "[foto]" : null });
     setEditing(null);
   }
 

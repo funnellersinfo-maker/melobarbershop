@@ -321,3 +321,84 @@ footer {
     transition: none !important;
   }
 }
+
+/* ===================== 2.6 BLOQUES MÁGICOS + DOPAMINA ===================== */
+/* Contorno mágico: una línea de luz que CONTONEA el borde del bloque,
+   girando sin parar (conic-gradient en un pseudo-elemento). */
+.melo-magic {
+  position: relative;
+  isolation: isolate;
+}
+.melo-magic::before {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--melo-angle, 0deg),
+    rgba(176, 141, 87, 0) 0%,
+    rgba(176, 141, 87, 0.9) 12%,
+    rgba(166, 61, 64, 0.95) 26%,
+    rgba(176, 141, 87, 0) 42%,
+    rgba(176, 141, 87, 0) 100%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  animation: melo-spin-border 3.2s linear infinite;
+  pointer-events: none;
+  z-index: 1;
+}
+@property --melo-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+@keyframes melo-spin-border {
+  to { --melo-angle: 360deg; }
+}
+
+/* Levitación flotante: el bloque respira de arriba a abajo, como colgado. */
+.melo-float {
+  animation: melo-hover-float 4.5s ease-in-out infinite;
+}
+@keyframes melo-hover-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+
+/* Los dos juntos: bloque mágico que se contornea y levita. */
+.melo-magic.melo-float {
+  animation: melo-hover-float 4.5s ease-in-out infinite;
+}
+
+/* Elementos de barbería flotando de fondo (dopamina visual, sin estorbar). */
+.melo-drift {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.melo-drift > span {
+  position: absolute;
+  display: block;
+  color: rgba(176, 141, 87, 0.16);
+  animation: melo-drift-up linear infinite;
+  will-change: transform, opacity;
+}
+@keyframes melo-drift-up {
+  0% { transform: translateY(0) rotate(-8deg); opacity: 0; }
+  12% { opacity: 0.85; }
+  88% { opacity: 0.6; }
+  100% { transform: translateY(-120vh) rotate(14deg); opacity: 0; }
+}
+
+/* reduced motion: calma total también para lo mágico */
+@media (prefers-reduced-motion: reduce) {
+  .melo-magic::before, .melo-float, .melo-drift > span, .melo-magic.melo-float {
+    animation: none !important;
+  }
+}
