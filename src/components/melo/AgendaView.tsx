@@ -45,7 +45,7 @@ export function AgendaView({ user }: { user: SessionUser }) {
   }, []);
 
   const db = getDB();
-  const barbers = isOwner ? db.barbers.filter((b) => b.active) : db.barbers.filter((b) => b.id === user.id);
+  const barbers = isOwner ? db.barbers.filter((b) => b.active && !b.removedAt) : db.barbers.filter((b) => b.id === user.id && !b.removedAt);
   const dayStart = new Date(`${date}T00:00:00-05:00`).toISOString();
   const dayEnd = new Date(new Date(`${date}T00:00:00-05:00`).getTime() + 24 * 3600 * 1000).toISOString();
   const dayAppointments = useMemo(
@@ -718,7 +718,7 @@ export function NewAppointmentDialog({
               <Select value={serviceId} onValueChange={(v) => { setServiceId(v); setTime(""); }}>
                 <SelectTrigger><SelectValue placeholder="Elegir" /></SelectTrigger>
                 <SelectContent>
-                  {db.services.filter((s) => s.active).map((s) => <SelectItem key={s.id} value={s.id}>{s.name} · {cop(s.price)}</SelectItem>)}
+                  {db.services.filter((s) => s.active && !s.removedAt).map((s) => <SelectItem key={s.id} value={s.id}>{s.name} · {cop(s.price)}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>

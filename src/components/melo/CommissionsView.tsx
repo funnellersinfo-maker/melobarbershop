@@ -40,8 +40,8 @@ export function CommissionsView({ user }: { user: SessionUser }) {
 
   const db = getDB();
   const isOwner = user.role === "OWNER";
-  const barbers = db.barbers;
-  const services = db.services;
+  const barbers = db.barbers.filter((b) => !b.removedAt); // 2.4: eliminados fuera
+  const services = db.services.filter((s) => !s.removedAt);
 
   const [barberId, setBarberId] = useState("ALL");
   const [editFor, setEditFor] = useState<{ barberId: string; barberName: string; serviceId: string | null; serviceName: string } | null>(null);

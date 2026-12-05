@@ -46,7 +46,7 @@ function fail(msg: string): never {
 export type SlotInfo = { time: string; startMin: number; barbers: string[] };
 
 export function slotsForService(db: DB, serviceId: string, dateKey: string, barberChoice: string): SlotInfo[] {
-  const service = db.services.find((s) => s.id === serviceId && s.active);
+  const service = db.services.find((s) => s.id === serviceId && s.active && !s.removedAt); // 2.4: eliminados no se reservan
   if (!service) return [];
   // día cerrado para toda la barbería (fumigación, vacaciones, festivo…): sin horas
   if (db.blockedDates?.[dateKey]) return [];
@@ -196,7 +196,7 @@ function pickBarberForAny(db: DB, serviceId: string, dateKey: string, startMin: 
 
 export function createAppointment(input: CreateInput): Appointment {
   const db = getDB();
-  const service = db.services.find((s) => s.id === input.serviceId && s.active);
+  const service = db.services.find((s) => s.id === input.serviceId && s.active && !s.removedAt);
   if (!service) fail("El servicio no existe o está inactivo");
   // día cerrado para toda la barbería (fumigación, vacaciones…)
   if (db.blockedDates?.[input.dateKey]) {
@@ -207,7 +207,7 @@ export function createAppointment(input: CreateInput): Appointment {
     input.barberId === "ANY"
       ? pickBarberForAny(db, input.serviceId, input.dateKey, input.startMin, service.durationMin)
       : input.barberId;
-  const barber = db.barbers.find((b) => b.id === barberId && b.active);
+  const barber = db.barbers.find((b) => b.id === barberId && b.active && !b.removedAt); // 2.4: barbero eliminado no atiende
   if (!barber) fail("El barbero no existe o está inactivo");
   if (!db.barberServices[`${barberId}:${input.serviceId}`]) fail("El barbero no está autorizado para ofrecer este servicio");
   // día cerrado POR ESE BARBERO (su calendario es independiente al de los demás)

@@ -60,15 +60,16 @@ export function CatalogView() {
   }, []);
 
   const db = getDB();
-  const services = db.services.slice().sort((a, b) => a.sortOrder - b.sortOrder);
+  const services = db.services.filter((s) => !s.removedAt).slice().sort((a, b) => a.sortOrder - b.sortOrder); // 2.4: eliminados fuera
 
   function saveService(data: Omit<Service, "id">, existingId?: string) {
+    const now = new Date().toISOString(); // sello: SIN esto el merge por id descarta la edición (bug "no guarda")
     const { saved } = mutateDB((d) => {
       if (existingId) {
         const idx = d.services.findIndex((s) => s.id === existingId);
-        if (idx >= 0) d.services[idx] = { ...d.services[idx], ...data };
+        if (idx >= 0) d.services[idx] = { ...d.services[idx], ...data, updatedAt: now };
       } else {
-        d.services.push({ ...data, id: cuid("svc") });
+        d.services.push({ ...data, id: cuid("svc"), updatedAt: now });
       }
     });
     if (!saved) {
@@ -206,7 +207,7 @@ export function WorkersView({ user }: { user: SessionUser }) {
   }, []);
 
   const db = getDB();
-  const workers = db.barbers;
+  const workers = db.barbers.filter((b) => !b.removedAt); // 2.4: eliminados fuera del equipo
   const active = tab || workers[0]?.id || "";
 
   return (
@@ -254,7 +255,7 @@ export function WorkersView({ user }: { user: SessionUser }) {
 
 function WorkerPanel({ worker, onChanged, onHistory }: { worker: Barber; onChanged: () => void; onHistory: () => void }) {
   const db = getDB();
-  const services = db.services.slice().sort((a, b) => a.sortOrder - b.sortOrder);
+  const services = db.services.filter((s) => !s.removedAt).slice().sort((a, b) => a.sortOrder - b.sortOrder); // 2.4: eliminados fuera
   const [tab, setTab] = useState("perfil");
 
   // stats del barbero
@@ -346,6 +347,7 @@ function WorkerProfile({ worker, onChanged }: { worker: Barber; onChanged: () =>
     setBusy(true);
     setErr(null);
     try {
+      const now = new Date().toISOString(); // sello: sin esto el merge descarta la edición del perfil
       mutateDB((d) => {
         const b = d.barbers.find((x) => x.id === worker.id);
         if (!b) return;
@@ -357,6 +359,7 @@ function WorkerProfile({ worker, onChanged }: { worker: Barber; onChanged: () =>
         b.code = code.trim().toUpperCase();
         b.photo = photo;
         b.permissions = perms;
+        b.updatedAt = now;
       });
       audit("USER", worker.id, "UPDATE_PROFILE", "Propietario", { name: worker.name, perms: worker.permissions }, { name, perms });
       onChanged();
@@ -494,6 +497,7 @@ function NewWorkerDialog({ onClose, onCreated }: { onClose: () => void; onCreate
         const id = cuid("b");
         d.barbers.push({
           id,
+          updatedAt: new Date().toISOString(), // sello de creación (merge por id)
           name: name.trim(),
           bio: "",
           photo: null,

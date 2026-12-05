@@ -29,6 +29,8 @@ export type Barber = {
    *  lo elige en su perfil). Sin valor = 15 min por defecto. */
   reminderLeadMin?: number;
   createdAt: string;
+  updatedAt?: string; // 2.4 sello: la edición del perfil/equipo sobrevive el merge por id
+  removedAt?: string | null; // 2.4 tombstone: barbero eliminado — no resucita al sincronizar
 };
 
 export type Service = {
@@ -39,6 +41,8 @@ export type Service = {
   durationMin: number;
   active: boolean;
   sortOrder: number;
+  updatedAt?: string; // 2.4 sello: el cambio de precio/nombre/estado persiste al sincronizar
+  removedAt?: string | null; // 2.4 tombstone: servicio eliminado — no resucita ni aparece en la pública
 };
 
 export type Availability = { dayOfWeek: number; startTime: string; endTime: string; active: boolean; updatedAt?: string };
@@ -1183,7 +1187,7 @@ export function loginWithCode(code: string): SessionUser | null {
     return s;
   }
   const db = getDB();
-  const barber = db.barbers.find((b) => b.code.toUpperCase() === c);
+  const barber = db.barbers.find((b) => !b.removedAt && b.code.toUpperCase() === c); // 2.4: eliminado no entra
   if (barber && barber.active) {
     const s: SessionUser = { role: "BARBER", id: barber.id, name: barber.name };
     setSession(s);

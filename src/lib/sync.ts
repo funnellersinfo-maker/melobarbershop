@@ -52,9 +52,12 @@ const COLLECTIONS: Array<{ key: CollKey; union: boolean }> = [
   { key: "products", union: true },
   { key: "campaigns", union: true },
   { key: "timeBlocks", union: true }, // 2.0: bloqueos de horas — union: nunca se pierden entre dispositivos
-  // reemplazo: el dueño edita el catálogo/equipo en un solo lugar a la vez
-  { key: "barbers", union: false },
-  { key: "services", union: false },
+  // 2.4: catálogo/equipo también por id+sello (antes reemplazo ciego: el pull
+  // de un dispositivo tranquilo DESCARTABA su propia edición subida 4s antes —
+  // bug "no guarda los cambios"). Con union, la edición sellada SIEMPRE viaja;
+  // el borrado viaja como tombstone removedAt y no resucita.
+  { key: "barbers", union: true },
+  { key: "services", union: true },
 ];
 
 function stampOf(o: { createdAt?: string | null; updatedAt?: string | null; completedAt?: string | null; receivedAt?: string | null; validFrom?: string | null; removedAt?: string | null }): string {

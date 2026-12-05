@@ -251,8 +251,8 @@ function findService(db: ReturnType<typeof getDB>, name: string): Service | unde
   if (!n || n.length < 2) return undefined;
   const normName = (x: string) => norm(x).replace(/^(el|la|los|las|del|de)\s+/g, "").trim();
   return (
-    db.services.find((s) => normName(s.name) === n) ??
-    db.services.find((s) => normName(s.name).includes(n) || n.includes(normName(s.name)))
+    db.services.find((s) => !s.removedAt && normName(s.name) === n) ?? // 2.4: eliminados fuera
+    db.services.find((s) => !s.removedAt && (normName(s.name).includes(n) || n.includes(normName(s.name))))
   );
 }
 
@@ -261,8 +261,8 @@ function findBarber(db: ReturnType<typeof getDB>, name: string): Barber | undefi
   if (!n || n.length < 2) return undefined;
   const normName = (x: string) => norm(x).replace(/^(el|la|los|las|del|de)\s+/g, "").trim();
   return (
-    db.barbers.find((b) => normName(b.name) === n) ??
-    db.barbers.find((b) => normName(b.name).includes(n) || n.includes(normName(b.name)))
+    db.barbers.find((b) => !b.removedAt && normName(b.name) === n) ??
+    db.barbers.find((b) => !b.removedAt && (normName(b.name).includes(n) || n.includes(normName(b.name))))
   );
 }
 
@@ -709,23 +709,26 @@ const EXECUTORS: Executor[] = [
 
       if (isService) {
         if (/desactiv/.test(action)) {
-          mutateDB((d) => { const s = d.services.find((x) => x.id === isService.id); if (s) s.active = false; });
+          mutateDB((d) => { const s = d.services.find((x) => x.id === isService.id); if (s) { s.active = false; s.updatedAt = new Date().toISOString(); } }); // sello: sin esto el merge revive el servicio activo
           audit("SERVICE", isService.id, "DEACTIVATE", "IA interna", null, null);
           return { ok: true, text: `Servicio «${isService.name}» desactivado: ya no aparece para reservar (el historial de citas queda intacto).`, actions: [`desactivar-servicio:${isService.name}`] };
         }
         if (/^activ/.test(action)) {
-          mutateDB((d) => { const s = d.services.find((x) => x.id === isService.id); if (s) s.active = true; });
+          mutateDB((d) => { const s = d.services.find((x) => x.id === isService.id); if (s) { s.active = true; s.updatedAt = new Date().toISOString(); } }); // sello
           audit("SERVICE", isService.id, "ACTIVATE", "IA interna", null, null);
           return { ok: true, text: `Servicio «${isService.name}» activado: vuelve a aparecer en el sitio público.`, actions: [`activar-servicio:${isService.name}`] };
         }
         const used = db.appointments.some((a) => a.serviceId === isService.id);
         if (used) {
-          mutateDB((d) => { const s = d.services.find((x) => x.id === isService.id); if (s) s.active = false; });
+          mutateDB((d) => { const s = d.services.find((x) => x.id === isService.id); if (s) { s.active = false; s.updatedAt = new Date().toISOString(); } }); // sello
           audit("SERVICE", isService.id, "DEACTIVATE", "IA interna", null, { motivo: "eliminar con historial" });
           return { ok: true, text: `«${isService.name}» tiene citas en el historial, así que lo desactivé en lugar de borrarlo para no romper tus reportes. Ya no aparece para reservar.` };
         }
+        const dead = new Date().toISOString();
         mutateDB((d) => {
-          d.services = d.services.filter((x) => x.id !== isService.id);
+          // tombstone: el servicio eliminado NO resucita desde una copia vieja del servidor
+          const x = d.services.find((s) => s.id === isService.id);
+          if (x) { x.removedAt = dead; x.updatedAt = dead; x.active = false; }
           for (const k of Object.keys(d.barberServices)) if (k.endsWith(`:${isService.id}`)) delete d.barberServices[k];
         });
         audit("SERVICE", isService.id, "DELETE", "IA interna", isService, null);
@@ -734,23 +737,26 @@ const EXECUTORS: Executor[] = [
 
       if (isBarber) {
         if (/desactiv/.test(action)) {
-          mutateDB((d) => { const b = d.barbers.find((x) => x.id === isBarber.id); if (b) b.active = false; });
+          mutateDB((d) => { const b = d.barbers.find((x) => x.id === isBarber.id); if (b) { b.active = false; b.updatedAt = new Date().toISOString(); } }); // sello
           audit("USER", isBarber.id, "DEACTIVATE", "IA interna", null, null);
           return { ok: true, text: `${isBarber.name} quedó inactivo: no recibe citas nuevas ni aparece en el sitio. Sus citas existentes se mantienen.`, actions: [`desactivar-barbero:${isBarber.name}`] };
         }
         if (/^activ/.test(action)) {
-          mutateDB((d) => { const b = d.barbers.find((x) => x.id === isBarber.id); if (b) b.active = true; });
+          mutateDB((d) => { const b = d.barbers.find((x) => x.id === isBarber.id); if (b) { b.active = true; b.updatedAt = new Date().toISOString(); } }); // sello
           audit("USER", isBarber.id, "ACTIVATE", "IA interna", null, null);
           return { ok: true, text: `${isBarber.name} vuelve a estar activo y visible en el sitio público.`, actions: [`activar-barbero:${isBarber.name}`] };
         }
         const used = db.appointments.some((a) => a.barberId === isBarber.id);
         if (used) {
-          mutateDB((d) => { const b = d.barbers.find((x) => x.id === isBarber.id); if (b) b.active = false; });
+          mutateDB((d) => { const b = d.barbers.find((x) => x.id === isBarber.id); if (b) { b.active = false; b.updatedAt = new Date().toISOString(); } }); // sello
           audit("USER", isBarber.id, "DEACTIVATE", "IA interna", null, { motivo: "eliminar con historial" });
           return { ok: true, text: `${isBarber.name} tiene citas en el historial: lo desactivé en vez de borrarlo para proteger tus reportes.` };
         }
+        const deadB = new Date().toISOString();
         mutateDB((d) => {
-          d.barbers = d.barbers.filter((x) => x.id !== isBarber.id);
+          // tombstone: el barbero eliminado NO resucita al sincronizar
+          const x = d.barbers.find((b) => b.id === isBarber.id);
+          if (x) { x.removedAt = deadB; x.updatedAt = deadB; x.active = false; }
           delete d.availability[isBarber.id];
           for (const k of Object.keys(d.barberServices)) if (k.startsWith(`${isBarber.id}:`)) delete d.barberServices[k];
         });

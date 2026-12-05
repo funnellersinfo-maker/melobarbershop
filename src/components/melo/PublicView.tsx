@@ -61,8 +61,8 @@ function BookingWizard({ onHome }: { onHome: () => void }) {
   const admin = getAdminData();
   // deps completas: un cambio de precio/nombre sin cambiar la cantidad TAMBIÉN
   // debe refrescar (fix de auditoría: antes solo se recalculaba si cambiaba el total)
-  const services = useMemo(() => getDB().services.filter((s) => s.active), [tick]);
-  const barbers = useMemo(() => getDB().barbers.filter((b) => b.active), [tick]);
+  const services = useMemo(() => getDB().services.filter((s) => s.active && !s.removedAt), [tick]); // 2.4: eliminados fuera del sitio público
+  const barbers = useMemo(() => getDB().barbers.filter((b) => b.active && !b.removedAt), [tick]);
 
   const [serviceId, setServiceId] = useState<string | null>(null);
   const [barberChoice, setBarberChoice] = useState<string>("ANY");
@@ -826,8 +826,8 @@ export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const services = db.services.filter((s) => s.active);
-  const barbers = db.barbers.filter((b) => b.active);
+  const services = db.services.filter((s) => s.active && !s.removedAt);
+  const barbers = db.barbers.filter((b) => b.active && !b.removedAt);
 
   // pantalla de reseña directa: ocupa toda la vista (sin el sitio detrás)
   if (reviewFor) {
