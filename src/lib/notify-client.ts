@@ -28,6 +28,26 @@ export async function ensureServiceWorker(): Promise<void> {
   }
 }
 
+/** 2.7 — AUTO-ACTUALIZACIÓN DE LA APP: pregunta al navegador si hay una
+ *  versión nueva del service worker y, si la hay, la activa AL MOMENTO
+ *  (skipWaiting + claim). Así una pestaña abierta desde hace días no sigue
+ *  corriendo un build viejo que ya arreglamos en el servidor: en cuanto
+ *  el navegador detecta el sw.js nuevo, la app se actualiza sola al volver
+ *  a primer plano. */
+export async function selfUpdate(): Promise<void> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return;
+    const incoming = await reg.update().then(() => reg.waiting).catch(() => null);
+    if (incoming) {
+      incoming.postMessage("skipWaiting");
+    }
+  } catch {
+    /* mejor esfuerzo: la próxima recarga del navegador igual actualiza */
+  }
+}
+
 export async function requestPermission(): Promise<NotifPermState> {
   if (!notificationSupported()) return "unsupported";
   if (Notification.permission !== "default") return Notification.permission as NotifPermState;

@@ -4,7 +4,7 @@
 // Persistencia 100% local (localStorage) — sin backend.
 import { useEffect, useState } from "react";
 import { getSession, logout, ensureReviewCodes, type SessionUser } from "@/lib/store";
-import { setupNotificationPersistence, ensureServiceWorker } from "@/lib/notify-client";
+import { setupNotificationPersistence, ensureServiceWorker, selfUpdate } from "@/lib/notify-client";
 import { startSync } from "@/lib/sync";
 import { PublicView } from "@/components/melo/PublicView";
 import { ClientApp } from "@/components/melo/ClientApp";
@@ -57,6 +57,12 @@ export default function Page() {
     // notificaciones push persistentes + service worker
     void ensureServiceWorker();
     setupNotificationPersistence();
+
+    // 2.7 — auto-actualización: al volver a primer plano, chequear si hay
+    // service worker nuevo (build nuevo desplegado) y activarlo al momento.
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") void selfUpdate();
+    });
 
     const h = () => {
       const s2 = getSession();

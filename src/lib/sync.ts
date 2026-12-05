@@ -186,6 +186,7 @@ type MergeSide = { db: DB; admin: AdminDataWithRev; __wins: boolean };
 
 // ============================ estado del sincronizador ============================
 let remoteRev = 0; // revisión del servidor conocida
+let lastSyncAt = 0; // hora de la última comunicación con el servidor (indicador del panel)
 let lastPushRev = 0; // revisión que este dispositivo subió por última vez
 let dirty = false; // hay cambios locales sin subir
 let booted = false; // ya bajó (o intentó bajar) el estado inicial: evita subir la semilla antes de mezclar
@@ -390,6 +391,7 @@ async function pull(): Promise<boolean> {
   db.barberServices = Object.fromEntries(Object.entries(db.barberServices).filter(([k]) => keep.has(k)));
 
     remoteRev = rev;
+  lastSyncAt = Date.now();
   {
     // guardar la referencia del servidor SIN __rev (igual a como se persiste),
     // para que la comparación del siguiente pull detecte solo cambios reales
@@ -449,6 +451,7 @@ async function push() {
     if (res.ok) {
       remoteRev = rev;
       lastPushRev = rev;
+      lastSyncAt = Date.now();
       dirty = false;
       if (typeof window !== "undefined") {
         (window as unknown as { __meloSync?: unknown }).__meloSync = { phase: "push-ok", rev, dirty: false };
@@ -500,6 +503,35 @@ export function pushNow(): Promise<void> {
  *  admin acaba de cambiar (cancelaciones, estados, precios, dirección). */
 export function pullNow(): Promise<boolean> {
   return pull();
+}
+
+export type SyncStatus = {
+  phase: "idle" | "pushing" | "pushed" | "offline";
+  rev: number;      // revisión del servidor que este dispositivo conoce
+  dirty: boolean;    // hay cambios locales aún no subidos
+  at: number;       // hora (ms) de la última comunicación con el servidor
+};
+
+/** 2.7 — estado de la sincronización para mostrarlo al dueño: ver con sus
+ *  ojos que el cambio viajó (rev del servidor + si queda algo por subir). */
+export function syncStatus(): SyncStatus {
+  const w = (window as unknown as { __meloSync?: { phase?: string; rev?: number; dirty?: boolean } });
+  const s = w.__meloSync;
+  const phase = !booted
+    ? "offline"
+    : s?.phase === "push"
+      ? "pushing"
+      : s?.phase === "push-ok"
+        ? "pushed"
+        : dirty
+          ? "pushing"   // hay cambios pendientes: en camino
+          : "idle";
+  return {
+    phase,
+    rev: remoteRev,
+    dirty,
+    at: lastSyncAt,
+  };
 }
 
 export function startSync() {

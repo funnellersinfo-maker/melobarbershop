@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { getDB, getSession, setSession, getAdminData, isOwnerPremium, ownerAutoXP, mutateDB, type SessionUser } from "@/lib/store";
 import { smartTick } from "@/lib/engines/smart";
+import { syncStatus } from "@/lib/sync";
 import { BrandLockup, PoleStripe, Logo } from "@/components/melo/ui";
 import { AiAssistant } from "@/components/melo/AiAssistant";
 import { LEVELS, barberLevel } from "@/components/melo/Dashboards";
@@ -42,11 +43,17 @@ export function AppShell({
 }) {
   const [tick, setTick] = useState(0);
   const [, force] = useState(0);
+  const [syncTick, setSyncTick] = useState(0);
+  const sync = syncStatus();
+  const syncPhase = sync.phase;
+  const syncRev = sync.rev;
+  const syncAt = sync.at;
   useEffect(() => {
     const t = setInterval(() => setTick((n) => n + 1), 30_000);
+    const s = setInterval(() => setSyncTick((n) => n + 1), 2_000); // 2.7: indicador vivo
     const h = () => force((n) => n + 1);
     window.addEventListener("melo:db-changed", h);
-    return () => { clearInterval(t); window.removeEventListener("melo:db-changed", h); };
+    return () => { clearInterval(t); clearInterval(s); window.removeEventListener("melo:db-changed", h); };
   }, []);
 
   // ── 2.2 cerebro de la agenda (tiempo real) ──────────────────────────────
@@ -285,6 +292,16 @@ export function AppShell({
 
       <footer className="mt-auto bg-ink py-3 text-center text-xs text-cream/60">
         MELO BARBERSHOP · Panel {isOwner ? "del propietario" : "de barbero"} · {new Date().toLocaleDateString("es-CO", { timeZone: "America/Bogota", weekday: "long", day: "numeric", month: "long", year: "numeric" })}
+        {" · "}
+        {/* 2.7 — indicador de sincronización: ver con tus ojos que el cambio
+            viajó al servidor (rev) y que no queda nada pendiente por subir */}
+        <span className={cn("font-semibold", syncPhase === "offline" ? "text-melo" : syncPhase === "pushing" ? "text-cream/80" : "text-good")}>
+          {syncPhase === "offline" && "⚠ sin conexión con el servidor"}
+          {syncPhase === "pushing" && `⏳ subiendo cambios… (rev ${syncRev})`}
+          {syncPhase === "pushed" && `✓ cambios en el servidor · rev ${syncRev}`}
+          {syncPhase === "idle" && `✓ sincronizado · rev ${syncRev}`}
+        </span>
+        {syncAt > 0 ? ` · última conexión hace ${Math.max(0, Math.round((Date.now() - syncAt) / 1000))} s` : ""}
       </footer>
 
       {/* IA interna de administración: solo el dueño */}
