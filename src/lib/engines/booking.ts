@@ -306,8 +306,17 @@ export function changeStatus(apptId: string, to: AppointmentStatus, actorName: s
   // 2.3: se cancela desde cualquier estado ACTIVO (reservada, confirmada o en
   // atención) — "siempre que quiera", no solo antes de iniciar el servicio.
   if (appt.status === "CANCELLED" || appt.status === "NO_SHOW" || appt.status === "COMPLETED") {
-    if (appt.status === "COMPLETED") fail("Una cita completada no se cancela: edítala o elimínala");
-    fail("La cita ya está cancelada o marcada como ausencia");
+    // 2.4: REABRIR UNA AUSENCIA — el cliente sí llegó y el barbero procesa
+    // tarde: desde NO_SHOW se puede volver a IN_ATTENTION (y de ahí el flujo
+    // normal: completar, comisión, pago). La anulación era un malentendido,
+    // no un hecho; se limpia su motivo. Cualquier otro destino sigue
+    // bloqueado, igual que una cita cancelada.
+    if (appt.status === "NO_SHOW" && to === "IN_ATTENTION") {
+      // permitido: cae al mutateDB de abajo
+    } else {
+      if (appt.status === "COMPLETED") fail("Una cita completada no se cancela: edítala o elimínala");
+      fail("La cita ya está cancelada o marcada como ausencia");
+    }
   }
   const before = { ...appt };
 
@@ -315,6 +324,9 @@ export function changeStatus(apptId: string, to: AppointmentStatus, actorName: s
     const a = d.appointments.find((x) => x.id === apptId)!;
     a.status = to;
     if (to === "CANCELLED") a.cancelReason = reason?.trim() || "Sin motivo";
+    // reabierta la ausencia: el motivo de la anulación automática pierde
+    // sentido — era "no inició", pero sí se atendió (aunque sea tarde).
+    if (appt.status === "NO_SHOW" && to === "IN_ATTENTION") a.cancelReason = null;
     if (to === "COMPLETED") a.completedAt = new Date().toISOString();
     a.updatedAt = new Date().toISOString(); // sello para sincronizar con otros dispositivos
   });

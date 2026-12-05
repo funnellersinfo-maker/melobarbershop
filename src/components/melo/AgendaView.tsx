@@ -355,6 +355,22 @@ export function AppointmentDetail({
                 </>
               ) : null}
 
+              {appt.status === "NO_SHOW" ? (
+                <div className="rounded-xl border border-warn/40 bg-warn/5 p-4">
+                  <div className="mb-1 flex items-center gap-2 font-semibold"><Scissors className="h-4 w-4 text-warn" /> El cliente sí llegó</div>
+                  <p className="text-xs text-ink-soft">
+                    Ausencia marcada {appt.cancelReason ? `(motivo: ${appt.cancelReason})` : ""}. Si el barbero atendió este cliente, reabre la cita y procésala de una vez — cuenta la visita y genera su comisión.
+                  </p>
+                  <Button
+                    disabled={busy}
+                    className="mt-3 w-full bg-warn hover:bg-warn/80 text-ivory"
+                    onClick={() => act(() => changeStatus(apptId, "IN_ATTENTION", user.name, "Reabierta: el cliente sí llegó"), "Cita reabierta — ya puedes completar el servicio")}
+                  >
+                    <Scissors className="mr-2 h-4 w-4" /> Reabrir y procesar el servicio
+                  </Button>
+                </div>
+              ) : null}
+
               {appt.status === "IN_ATTENTION" ? (
                 <div className="rounded-xl border border-good/40 bg-good/5 p-4">
                   <div className="mb-2 flex items-center gap-2 font-semibold"><BadgePercent className="h-4 w-4 text-good" /> Completar servicio</div>
