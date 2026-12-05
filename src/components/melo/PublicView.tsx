@@ -3,7 +3,7 @@
 // (hero con imagen/video/carrusel, horarios, membrete, FAQ) + wizard de reserva
 // que envía el resumen al WhatsApp del negocio + perfiles públicos de barberos.
 import { useEffect, useMemo, useState } from "react";
-import { getAdminData, getDB, deviceId, effectiveFooterHours, mutateDB, type Barber, type Service, type Post, type Comment } from "@/lib/store";
+import { getAdminData, getDB, deviceId, effectiveFooterHours, mutateDB, type Barber, type Service, type Post, type Comment, type Product } from "@/lib/store";
 import { slotsForService, createAppointment } from "@/lib/engines/booking";
 import { pullNow } from "@/lib/sync";
 import { cop } from "@/lib/money";
@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import {
   Scissors, CalendarDays, Clock, CheckCircle2, ChevronLeft, ChevronRight, Sparkles, Camera,
-  Phone, MapPin, Settings, Star, Heart, MessageCircle, Play, ChevronDown, Send, Smartphone,
+  Phone, MapPin, Settings, Star, Heart, MessageCircle, Play, ChevronDown, Send, Smartphone, X,
   ShoppingBag, Zap,
 } from "lucide-react";
 
@@ -425,14 +425,6 @@ function HeroMediaBlock() {
       />
       <div className="pole absolute -right-2 top-8 h-56 w-5 rounded-full shadow-md" aria-hidden />
     </div>
-  );
-}
-
-/** Logo compacto para móvil: SIN el bloque de medios de escritorio, el logo
- *  pequeño al lado del título hace el hero liviano y enfocado en acciones. */
-function HeroLogoMobile() {
-  return (
-    <img src="/melo-logo.png" alt="MELO BARBERSHOP" className="mx-auto h-20 w-20 rounded-2xl border-4 border-ivory object-cover shadow-md md:hidden" />
   );
 }
 
@@ -904,6 +896,8 @@ export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; 
   // reseña directa por link/QR del barbero (?r=CODIGO) — se limpia la URL para
   // que al compartir la página no se reabra la reseña
   const [reviewFor, setReviewFor] = useState<Barber | null>(null);
+  // 2.8 — ficha de producto: carrusel, descripción, detalles y botón WhatsApp
+  const [productOpen, setProductOpen] = useState<Product | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -1049,7 +1043,9 @@ export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; 
             </div>
             <HeroMediaBlock />
           </div>
-          <div className="relative mx-auto max-w-6xl px-4 md:hidden"><HeroLogoMobile /></div>
+          {/* 2.8 — el logo móvil suelto que flotaba aquí (aislado entre el hero
+              y el stock destacado) se QUITÓ: el título del hero ya marca la
+              marca arriba; la vitrina entra limpia, sin elemento intermedio. */}
 
           {/* ===== STOCK DESTACADO: la vitrina visible ARRIBA, en móvil primero ===== */}
           {products.length > 0 ? (
@@ -1064,22 +1060,25 @@ export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; 
                 </div>
                 <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
                   {products.map((p) => (
-                    <a key={p.id} href="#vitrina" className="w-40 shrink-0 overflow-hidden rounded-2xl border border-ink/10 bg-ivory shadow-sm active:scale-[0.98] transition">
+                    <button key={p.id} onClick={() => setProductOpen(p)}
+                      className="w-40 shrink-0 overflow-hidden rounded-2xl border border-ink/10 bg-ivory text-left shadow-sm active:scale-[0.98] transition">
                       {p.photo ? (
-                        <img src={p.photo} alt={p.name} className="h-36 w-full object-cover" />
+                        <img src={p.photo} alt={p.name} className="h-36 w-full object-cover" loading="lazy" />
                       ) : (
                         <div className="flex h-36 w-full items-center justify-center bg-cream"><ShoppingBag className="h-8 w-8 text-ink/20" /></div>
                       )}
-                      <div className="p-2.5">
-                        <div className="truncate text-xs font-bold leading-tight">{p.name}</div>
-                        <div className="mt-1 flex items-center justify-between">
+                      <div className="p-3">
+                        {/* 2.8: dos líneas completas garantizadas (min-h) —
+                            nada de nombres truncados con … */}
+                        <div className="line-clamp-2 min-h-[2rem] text-xs font-bold leading-normal">{p.name}</div>
+                        <div className="mt-2 flex items-center justify-between gap-1.5">
                           <span className="font-display text-sm font-bold text-melo">{cop(p.price)}</span>
-                          <span className={cn("rounded-full px-1.5 py-0.5 text-[9px] font-semibold", p.stock > 3 ? "bg-good/10 text-good" : "bg-melo/10 text-melo-dark")}>
+                          <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold", p.stock > 3 ? "bg-good/10 text-good" : "bg-melo/10 text-melo-dark")}>
                             {p.stock > 3 ? "Stock" : `${p.stock} disp.`}
                           </span>
                         </div>
                       </div>
-                    </a>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -1214,28 +1213,7 @@ export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; 
               </div>
               <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
                 {products.map((p) => (
-                  <div key={p.id} className="group overflow-hidden rounded-2xl border border-ink/10 bg-ivory shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
-                    {p.photo ? (
-                      <img src={p.photo} alt={p.name} className="aspect-square w-full object-cover transition group-hover:scale-[1.02] sm:aspect-video" />
-                    ) : (
-                      <div className="flex aspect-square w-full items-center justify-center bg-cream sm:aspect-video">
-                        <ShoppingBag className="h-9 w-9 text-ink/20" />
-                      </div>
-                    )}
-                    <div className="p-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="font-display text-base font-semibold leading-tight">{p.name}</h3>
-                        <span className="whitespace-nowrap font-display text-lg font-bold text-melo">{cop(p.price)}</span>
-                      </div>
-                      <p className="mt-1 line-clamp-2 min-h-10 text-sm text-ink-soft">{p.description || p.brand}</p>
-                      <div className="mt-3 flex items-center justify-between">
-                        <Chip className={p.stock > 3 ? "border-good/40 text-good" : "border-melo/40 text-melo-dark"}>
-                          {p.stock > 3 ? "Disponible" : `Solo ${p.stock} en stock`}
-                        </Chip>
-                        {p.brand ? <span className="text-xs text-ink-soft">{p.brand}</span> : null}
-                      </div>
-                    </div>
-                  </div>
+                  <ProductCard key={p.id} p={p} onOpen={() => setProductOpen(p)} />
                 ))}
               </div>
             </div>
@@ -1344,6 +1322,166 @@ export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; 
       </footer>
 
       {profileFor ? <BarberPublicProfile barber={profileFor} onBack={() => setProfileFor(null)} /> : null}
+
+      {/* 2.8 — FICHA DE PRODUCTO: al abrir cualquier producto de la vitrina
+          (pública o del stock destacado móvil) se muestran sus fotos en
+          carrusel, descripción, detalles y el botón WhatsApp por producto. */}
+      {productOpen ? <ProductSheet p={productOpen} onClose={() => setProductOpen(null)} /> : null}
+    </div>
+  );
+}
+
+// ============================================================ 2.8 — VITRINA: FICHA DE PRODUCTO
+// Tarjeta de la vitrina: jerarquía clara (foto → nombre → marca → precio →
+// stock) con ESPACIO entre bloques. Nada de textos pegados ni truncados:
+// el nombre usa line-clamp con min-height fija (las líneas completas siempre
+// caben) y el precio va SOLO en su línea, jamás aplastado contra el nombre.
+function ProductCard({ p, onOpen }: { p: Product; onOpen: () => void }) {
+  const gallery = [p.photo, ...(p.photos || [])].filter(Boolean) as string[];
+  const photosBadge = gallery.length > 1 ? `${gallery.length} fotos` : null;
+  return (
+    <div onClick={onOpen} role="button" tabIndex={0}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } }}
+      className="group cursor-pointer overflow-hidden rounded-2xl border border-ink/10 bg-ivory shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-brass">
+      <div className="relative">
+        {p.photo ? (
+          <img src={p.photo} alt={p.name} className="aspect-square w-full object-cover transition group-hover:scale-[1.02] sm:aspect-square" loading="lazy" />
+        ) : (
+          <div className="flex aspect-square w-full items-center justify-center bg-cream">
+            <ShoppingBag className="h-9 w-9 text-ink/20" />
+          </div>
+        )}
+        {photosBadge ? (
+          <span className="absolute bottom-2 left-2 rounded-full bg-ink/70 px-2 py-0.5 text-[10px] font-semibold text-ivory backdrop-blur">
+            {photosBadge}
+          </span>
+        ) : null}
+      </div>
+      <div className="p-4">
+        <h3 className="font-display text-sm font-semibold leading-snug text-ink">{p.name}</h3>
+        {p.brand ? <p className="mt-0.5 text-xs text-ink-soft">{p.brand}</p> : null}
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <span className="font-display text-lg font-bold text-melo">{cop(p.price)}</span>
+          <Chip className={p.stock > 3 ? "border-good/40 text-good" : "border-melo/40 text-melo-dark"}>
+            {p.stock > 3 ? "Disponible" : `Solo ${p.stock}`}
+          </Chip>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Texto del pedido por producto para WhatsApp: SIN emojis (compatibilidad
+ *  con cualquier teléfono, como el wizard de reservas). */
+function buildProductOrderMessage(p: Product): string {
+  const admin = getAdminData();
+  const gallery = [p.photo, ...(p.photos || [])].filter(Boolean) as string[];
+  const lines = [
+    `Hola ${admin.site.businessName}, quiero pedir un producto de la vitrina:`,
+    ``,
+    `Producto: ${p.name}`,
+  ];
+  if (p.brand) lines.push(`Marca: ${p.brand}`);
+  lines.push(`Precio: ${cop(p.price)}`);
+  if (gallery.length > 1) lines.push(`Fotos del producto: ${gallery.length}`);
+  lines.push(``, `¿Me lo pueden reservar? Quedo atento.`, `-- Enviado desde la vitrina web`);
+  return lines.join("\n");
+}
+
+/** Ficha pública del producto: carrusel de fotos (manual, con flechas y
+ *  puntos), descripción completa, detalles y botón WhatsApp por producto.
+ *  Todo lo editable vive en el panel admin (ProductDialog). */
+function ProductSheet({ p, onClose }: { p: Product; onClose: () => void }) {
+  const [idx, setIdx] = useState(0);
+  const admin = getAdminData();
+  const site = admin.site;
+  const gallery = [p.photo, ...(p.photos || [])].filter(Boolean) as string[];
+  const phone = site.footerWhatsapp.replace(/\D/g, "");
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+  useEffect(() => { setIdx(0); }, [p.id]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/60 backdrop-blur-sm sm:items-center sm:p-4"
+      onClick={onClose} role="dialog" aria-modal="true" aria-label={`Ficha de ${p.name}`}>
+      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-ink/10 bg-ivory shadow-2xl sm:rounded-3xl"
+        onClick={(e) => e.stopPropagation()}>
+        {/* carrusel de fotos del producto */}
+        <div className="relative aspect-square w-full bg-cream">
+          {gallery.length > 0 ? (
+            <img src={gallery[idx]} alt={`${p.name} — foto ${idx + 1}`} className="h-full w-full object-cover" />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center bg-cream">
+              <ShoppingBag className="h-12 w-12 text-ink/20" />
+            </div>
+          )}
+          <button onClick={onClose} aria-label="Cerrar ficha"
+            className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-ivory/90 shadow transition hover:bg-ivory">
+            <X className="h-5 w-5" />
+          </button>
+          {gallery.length > 1 ? (
+            <>
+              <button onClick={() => setIdx((i) => (i - 1 + gallery.length) % gallery.length)} aria-label="Foto anterior"
+                className="absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-ivory/90 shadow transition hover:bg-ivory">
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button onClick={() => setIdx((i) => (i + 1) % gallery.length)} aria-label="Foto siguiente"
+                className="absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-ivory/90 shadow transition hover:bg-ivory">
+                <ChevronRight className="h-5 w-5" />
+              </button>
+              <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5">
+                {gallery.map((_, i) => (
+                  <button key={i} onClick={() => setIdx(i)} aria-label={`Foto ${i + 1}`}
+                    className={cn("h-2 rounded-full transition-all", i === idx ? "w-4 bg-ink" : "w-2 bg-ink/30")} />
+                ))}
+              </div>
+            </>
+          ) : null}
+        </div>
+
+        {/* cuerpo de la ficha */}
+        <div className="p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="font-display text-xl font-bold leading-tight text-ink">{p.name}</h3>
+              {p.brand ? <p className="mt-0.5 text-sm text-ink-soft">{p.brand}</p> : null}
+            </div>
+            <span className="whitespace-nowrap font-display text-2xl font-bold text-melo">{cop(p.price)}</span>
+          </div>
+
+          <div className="mt-3 flex items-center gap-2">
+            <Chip className={p.stock > 3 ? "border-good/40 text-good" : "border-melo/40 text-melo-dark"}>
+              {p.stock > 3 ? "Disponible" : `Solo ${p.stock} en stock`}
+            </Chip>
+            {p.memberOnly ? <Chip className="border-brass/40 text-brass-dark">Exclusivo socios</Chip> : null}
+          </div>
+
+          {p.description ? (
+            <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-ink-soft">{p.description}</p>
+          ) : null}
+
+          {p.details ? (
+            <div className="mt-4 rounded-2xl border border-ink/10 bg-cream p-4">
+              <div className="text-xs font-semibold uppercase tracking-wider text-ink-soft">Detalles</div>
+              <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-ink">{p.details}</p>
+            </div>
+          ) : null}
+
+          {/* botón inteligente: WhatsApp con el pedido del producto ya escrito */}
+          <a href={`https://wa.me/${phone}?text=${encodeURIComponent(buildProductOrderMessage(p))}`}
+            target="_blank" rel="noopener noreferrer"
+            className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#128C7E] text-sm font-bold text-white shadow-md transition hover:bg-[#0d7263] active:scale-[0.98]"
+            aria-label={`Pedir ${p.name} por WhatsApp`}>
+            <MessageCircle className="h-5 w-5" />
+            Pedir por WhatsApp
+          </a>
+          <p className="mt-2 text-center text-xs text-ink-soft">
+            Se abre tu WhatsApp con el pedido de «{p.name}» ya escrito: {cop(p.price)}. Solo lo envías.
+          </p>
+        </div>
+      </div>
     </div>
   );
 }

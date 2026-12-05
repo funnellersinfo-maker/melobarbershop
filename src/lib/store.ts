@@ -335,6 +335,12 @@ export type Product = {
   brand: string;
   description: string;
   photo: string | null;
+  /** 2.8 — galería del producto (fotos extra; photo sigue siendo la portada).
+   *  Se edita desde el panel admin y se muestra en la ficha pública como
+   *  carrusel. Compatible hacia atrás: productos viejos = lista vacía. */
+  photos?: string[];
+  /** 2.8 — detalles visibles en la ficha (presentación, tamaño, contenido…). */
+  details?: string;
   price: number;
   cost: number; // para margen de contribución
   stock: number;

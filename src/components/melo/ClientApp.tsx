@@ -9,7 +9,7 @@
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  getDB, getAdminData, mutateDB, effectiveFooterHours, type SessionUser, type Barber, type Service, type Client,
+  getDB, getAdminData, mutateDB, effectiveFooterHours, type SessionUser, type Barber, type Service, type Client, type Product,
 } from "@/lib/store";
 import { useMeloDB, Logo } from "@/components/melo/ui";
 import { pullNow } from "@/lib/sync";
@@ -27,7 +27,7 @@ import { slotsForService, createAppointment } from "@/lib/engines/booking";
 import {
   Sparkles, CalendarDays, History as HistoryIcon, Gift, ShoppingBag, Star, X,
   CheckCircle2, ChevronLeft, ChevronRight, Sun, Moon, LogOut, Bell,
-  Crown, Scissors, Plus, Minus, ArrowRight, Wallet, Phone,
+  Crown, Scissors, Plus, Minus, ArrowRight, Wallet, Phone, MessageCircle,
 } from "lucide-react";
 
 // ============================================================ tema
@@ -1001,6 +1001,7 @@ function ClientShop({ client, onGo, dark }: { client: Client; onGo: (t: ClientTa
   const db = getDB();
   const membership = activeMembership(client.id);
   const [sub, setSub] = useState<"services" | "plans" | "custom" | "shop">("shop"); // vitrina al frente: productos primero
+  const [sheetProduct, setSheetProduct] = useState<Product | null>(null); // 2.8: ficha del producto
   const card = dark ? "border-brass/20 bg-white/5" : "border-ink/10 bg-white";
   const services = db.services.filter((s) => s.active);
   const plans = db.membershipPlans.filter((p) => p.active);
@@ -1066,25 +1067,18 @@ function ClientShop({ client, onGo, dark }: { client: Client; onGo: (t: ClientTa
             {products.map((p) => {
               const price = membership ? Math.round(p.price * (1 - membership.shopDiscountPct / 100)) : p.price;
               return (
-                <div key={p.id} className={cn("overflow-hidden rounded-2xl border", card)}>
-                  {p.photo ? <img src={p.photo} alt={p.name} className="aspect-square w-full object-cover" />
-                    : <div className={cn("flex aspect-square w-full items-center justify-center", dark ? "bg-white/5" : "bg-cream")}><ShoppingBag className="h-7 w-7 opacity-20" /></div>}
-                  <div className="p-2.5">
-                    <div className="text-xs font-semibold leading-tight">{p.name}</div>
-                    <div className="text-[9px] opacity-50">{p.brand}</div>
-                    <div className="mt-1 flex items-center justify-between">
-                      <span className="font-display text-sm font-bold text-brass">{cop(price)}</span>
-                      {membership && p.price > price ? <span className="text-[9px] line-through opacity-40">{cop(p.price)}</span> : null}
-                    </div>
-                  </div>
-                </div>
+                <ClientProductCard key={p.id} p={p} price={price} original={p.price} dark={dark} onOpen={() => setSheetProduct(p)} />
               );
             })}
           </div>
           )}
-          <p className="mt-3 text-center text-[10px] opacity-50">Pregunta por estos productos en la barbería.</p>
+          <p className="mt-3 text-center text-[10px] opacity-50">Toca un producto para ver su ficha y pedirlo por WhatsApp.</p>
         </div>
       ) : null}
+
+      {/* 2.8 — ficha del producto: fotos en carrusel, descripción, detalles
+          y botón WhatsApp con el pedido escrito */}
+      {sheetProduct ? <ClientProductSheet p={sheetProduct} dark={dark} onClose={() => setSheetProduct(null)} /> : null}
     </div>
   );
 }
@@ -1256,6 +1250,133 @@ function MeloDrift({ dark }: { dark: boolean }) {
           {DRIFT_ICONS[i % DRIFT_ICONS.length]}
         </span>
       ))}
+    </div>
+  );
+}
+
+// ============================================================ 2.8 — VITRINA (app del cliente): tarjetas + ficha
+/** Tarjeta de producto de la app: jerarquía foto → nombre → marca → precio,
+ *  con aire entre bloques (nada pegado ni cortado). Toca → abre la ficha. */
+function ClientProductCard({ p, price, original, dark, onOpen }: {
+  p: Product; price: number; original: number; dark: boolean; onOpen: () => void;
+}) {
+  const gallery = [p.photo, ...(p.photos || [])].filter(Boolean) as string[];
+  return (
+    <button onClick={onOpen} className={cn("melo-pop w-full overflow-hidden rounded-2xl border text-left transition active:scale-[0.97]", dark ? "border-brass/20 bg-white/5" : "border-ink/10 bg-white")}>
+      <div className="relative">
+        {p.photo ? <img src={p.photo} alt={p.name} className="aspect-square w-full object-cover" loading="lazy" />
+          : <div className={cn("flex aspect-square w-full items-center justify-center", dark ? "bg-white/5" : "bg-cream")}><ShoppingBag className="h-7 w-7 opacity-20" /></div>}
+        {gallery.length > 1 ? (
+          <span className={cn("absolute bottom-2 left-2 rounded-full px-2 py-0.5 text-[10px] font-semibold backdrop-blur", dark ? "bg-black/50 text-cream" : "bg-ink/70 text-ivory")}>
+            {gallery.length} fotos
+          </span>
+        ) : null}
+      </div>
+      <div className="p-3">
+        <div className="text-sm font-semibold leading-snug">{p.name}</div>
+        {p.brand ? <div className="mt-0.5 text-[11px] opacity-50">{p.brand}</div> : null}
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <span className="font-display text-base font-bold text-brass">{cop(price)}</span>
+          {original > price ? <span className="text-[10px] line-through opacity-40">{cop(original)}</span> : null}
+        </div>
+      </div>
+    </button>
+  );
+}
+
+/** Mensaje de pedido por producto — sin emojis, como el wizard de reservas. */
+function buildProductOrderMessage(p: Product): string {
+  const admin = getAdminData();
+  const gallery = [p.photo, ...(p.photos || [])].filter(Boolean) as string[];
+  const lines = [
+    `Hola ${admin.site.businessName}, quiero pedir un producto de la vitrina:`,
+    ``,
+    `Producto: ${p.name}`,
+  ];
+  if (p.brand) lines.push(`Marca: ${p.brand}`);
+  lines.push(`Precio: ${cop(p.price)}`);
+  if (gallery.length > 1) lines.push(`Fotos del producto: ${gallery.length}`);
+  lines.push(``, `¿Me lo pueden reservar? Quedo atento.`, `-- Enviado desde la app`);
+  return lines.join("\n");
+}
+
+/** Ficha del producto en la app del cliente: carrusel, descripción, detalles
+ *  y botón WhatsApp por producto. El descuento del socio se muestra si aplica. */
+function ClientProductSheet({ p, dark, onClose }: { p: Product; dark: boolean; onClose: () => void }) {
+  const [idx, setIdx] = useState(0);
+  const admin = getAdminData();
+  const phone = admin.site.footerWhatsapp.replace(/\D/g, "");
+  const gallery = [p.photo, ...(p.photos || [])].filter(Boolean) as string[];
+  useEffect(() => { setIdx(0); }, [p.id]);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm"
+      onClick={onClose} role="dialog" aria-modal="true" aria-label={`Ficha de ${p.name}`}>
+      <div className={cn("max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl border shadow-2xl", dark ? "border-brass/20 bg-[#211a13]" : "border-ink/10 bg-white")}
+        onClick={(e) => e.stopPropagation()}>
+        <div className="relative aspect-square w-full">
+          {gallery.length > 0 ? (
+            <img src={gallery[idx]} alt={`${p.name} — foto ${idx + 1}`} className="h-full w-full object-cover" />
+          ) : (
+            <div className={cn("flex h-full w-full items-center justify-center", dark ? "bg-white/5" : "bg-cream")}><ShoppingBag className="h-12 w-12 opacity-20" /></div>
+          )}
+          <button onClick={onClose} aria-label="Cerrar"
+            className={cn("absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full shadow", dark ? "bg-[#211a13]/90 text-cream" : "bg-white/90 text-ink")}>
+            <X className="h-5 w-5" />
+          </button>
+          {gallery.length > 1 ? (
+            <>
+              <button onClick={() => setIdx((i) => (i - 1 + gallery.length) % gallery.length)} aria-label="Foto anterior"
+                className={cn("absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full shadow", dark ? "bg-[#211a13]/90 text-cream" : "bg-white/90 text-ink")}>
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button onClick={() => setIdx((i) => (i + 1) % gallery.length)} aria-label="Foto siguiente"
+                className={cn("absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full shadow", dark ? "bg-[#211a13]/90 text-cream" : "bg-white/90 text-ink")}>
+                <ChevronRight className="h-5 w-5" />
+              </button>
+              <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5">
+                {gallery.map((_, i) => (
+                  <button key={i} onClick={() => setIdx(i)} aria-label={`Foto ${i + 1}`}
+                    className={cn("h-2 rounded-full transition-all", i === idx ? "w-4 bg-brass" : "w-2 bg-white/60")} />
+                ))}
+              </div>
+            </>
+          ) : null}
+        </div>
+        <div className="p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="font-display text-xl font-bold leading-tight">{p.name}</h3>
+              {p.brand ? <p className="mt-0.5 text-sm opacity-60">{p.brand}</p> : null}
+            </div>
+            <span className="whitespace-nowrap font-display text-2xl font-bold text-brass">{cop(p.price)}</span>
+          </div>
+          <div className="mt-3 flex items-center gap-2">
+            <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-semibold", p.stock > 3 ? "border-good/40 text-good" : "border-melo/40 text-melo-dark")}>
+              {p.stock > 3 ? "Disponible" : `Solo ${p.stock} en stock`}
+            </span>
+            {p.memberOnly ? <span className="rounded-full border border-brass/40 px-2 py-0.5 text-[10px] font-semibold text-brass">Socios</span> : null}
+          </div>
+          {p.description ? <p className="mt-4 whitespace-pre-line text-sm leading-relaxed opacity-80">{p.description}</p> : null}
+          {p.details ? (
+            <div className={cn("mt-4 rounded-2xl border p-4", dark ? "border-brass/20 bg-white/5" : "border-ink/10 bg-cream")}>
+              <div className="text-xs font-semibold uppercase tracking-wider opacity-60">Detalles</div>
+              <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed">{p.details}</p>
+            </div>
+          ) : null}
+          <a href={`https://wa.me/${phone}?text=${encodeURIComponent(buildProductOrderMessage(p))}`}
+            target="_blank" rel="noopener noreferrer"
+            className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#128C7E] text-sm font-bold text-white shadow-md transition active:scale-[0.98]">
+            <MessageCircle className="h-5 w-5" />
+            Pedir por WhatsApp
+          </a>
+          <p className="mt-2 text-center text-[11px] opacity-50">Se abre tu WhatsApp con el pedido ya escrito. Solo lo envías.</p>
+        </div>
+      </div>
     </div>
   );
 }

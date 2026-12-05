@@ -26,7 +26,7 @@ import {
 } from "@/lib/engines/clients";
 import {
   Users, Gift, Crown, ShoppingBag, Megaphone, Plus, Trash2, Eye, EyeOff, Star,
-  Phone, TrendingUp, Package, Image as ImageIcon, Video, Send, X, Pencil,
+  Phone, TrendingUp, Package, Image as ImageIcon, Video, Send, X, Pencil, Images,
   Ban, Unlock, ShieldAlert, ShieldCheck,
 } from "lucide-react";
 
@@ -621,64 +621,108 @@ export function ProductsView() {
 function ProductDialog({ product, onSave, onClose }: { product: Product; onSave: (p: Product) => void; onClose: () => void }) {
   const [p, setP] = useState<Product>(product);
   const [photo, setPhoto] = useState<string | null>(product.photo);
+  const [gallery, setGallery] = useState<string[]>(product.photos || []); // 2.8: fotos extra
+  const [details, setDetails] = useState<string>(product.details || ""); // 2.8: detalles de la ficha
+
+  /** Comprime y devuelve dataURL (máx 640px JPEG .7) — mismo fix del estado. */
+  const compressImage = (f: File, cb: (dataUrl: string) => void) => {
+    const r = new FileReader();
+    r.onload = () => {
+      const src = String(r.result);
+      const img = new Image();
+      img.onload = () => {
+        const max = 640;
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) { cb(src); return; }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        cb(canvas.toDataURL("image/jpeg", 0.7));
+      };
+      img.onerror = () => cb(src);
+      img.src = src;
+    };
+    r.readAsDataURL(f);
+  };
+
+  function build(): Product {
+    return { ...p, photos: gallery.length ? gallery : undefined, details: details.trim() ? details : undefined };
+  }
+
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-h-[90vh] overflow-y-auto max-w-lg">
         <DialogHeader><DialogTitle>{p.name ? `Editar «${p.name}»` : "Nuevo producto"}</DialogTitle></DialogHeader>
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-2"><Label>Nombre *</Label><Input value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} /></div>
             <div className="grid gap-2"><Label>Marca</Label><Input value={p.brand} onChange={(e) => setP({ ...p, brand: e.target.value })} /></div>
           </div>
-          <div className="grid gap-2"><Label>Descripción</Label><Input value={p.description} onChange={(e) => setP({ ...p, description: e.target.value })} /></div>
+          <div className="grid gap-2"><Label>Descripción (se muestra completa en la ficha)</Label><Textarea rows={3} value={p.description} onChange={(e) => setP({ ...p, description: e.target.value })} /></div>
+          <div className="grid gap-2"><Label>Detalles de la ficha (presentación, contenido, tamaño…)</Label><Textarea rows={3} value={details} onChange={(e) => setDetails(e.target.value)} placeholder="Ej: Presentación 150 ml. Uso diario, no engrasa. Ideal para barba corta." /></div>
           <div className="grid grid-cols-3 gap-3">
             <div className="grid gap-2"><Label>Precio</Label><Input type="number" min={0} value={p.price} onChange={(e) => setP({ ...p, price: Math.max(0, Number(e.target.value) || 0) })} /></div>
             <div className="grid gap-2"><Label>Costo</Label><Input type="number" min={0} value={p.cost} onChange={(e) => setP({ ...p, cost: Math.max(0, Number(e.target.value) || 0) })} /></div>
             <div className="grid gap-2"><Label>Stock</Label><Input type="number" min={0} value={p.stock} onChange={(e) => setP({ ...p, stock: Math.max(0, Math.round(Number(e.target.value) || 0)) })} /></div>
           </div>
           <div className="grid gap-2">
-            <Label>Foto</Label>
+            <Label>Foto de portada</Label>
             <div className="flex items-center gap-3">
               {photo ? <img src={photo} alt="" className="h-16 w-16 rounded-xl object-cover" /> : null}
               <label className="cursor-pointer rounded-xl border border-dashed border-ink/20 px-3 py-2 text-xs text-ink-soft hover:bg-cream">
-                <ImageIcon className="mr-1 inline h-3.5 w-3.5" /> Subir foto
+                <ImageIcon className="mr-1 inline h-3.5 w-3.5" /> Subir portada
                 <input type="file" accept="image/*" className="hidden" onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (!f) return;
-                  const r = new FileReader();
-                  r.onload = () => {
-                    // FIX: comprimir SIEMPRE (máx 640px, JPEG 0.7) — una foto
-                    // cruda de 250 KB por producto rompía el límite del
-                    // localStorage en los celulares y la vitrina no cargaba.
-                    const src = String(r.result);
-                    const img = new Image();
-                    img.onload = () => {
-                      const max = 640;
-                      const scale = Math.min(1, max / Math.max(img.width, img.height));
-                      const canvas = document.createElement("canvas");
-                      canvas.width = Math.round(img.width * scale);
-                      canvas.height = Math.round(img.height * scale);
-                      const ctx = canvas.getContext("2d");
-                      if (!ctx) { setPhoto(src); setP({ ...p, photo: src }); return; }
-                      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                      const v = canvas.toDataURL("image/jpeg", 0.7);
-                      setPhoto(v);
-                      setP({ ...p, photo: v });
-                    };
-                    img.onerror = () => { setPhoto(src); setP({ ...p, photo: src }); };
-                    img.src = src;
-                  };
-                  r.readAsDataURL(f);
+                  compressImage(f, (v) => { setPhoto(v); setP({ ...p, photo: v }); });
                 }} />
               </label>
+              {photo ? <Button size="sm" variant="outline" className="h-8 border-ink/20" onClick={() => { setPhoto(null); setP({ ...p, photo: null }); }}><Trash2 className="h-3.5 w-3.5" /></Button> : null}
             </div>
           </div>
+
+          {/* 2.8 — GALERÍA del producto: fotos extra para el carrusel de la
+              ficha pública. Todo se edita aquí y se muestra en la vitrina. */}
+          <div className="grid gap-2">
+            <Label>Galería de fotos (carrusel de la ficha)</Label>
+            {gallery.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {gallery.map((g, i) => (
+                  <div key={i} className="group relative">
+                    <img src={g} alt={`Foto ${i + 1}`} className="h-16 w-16 rounded-xl object-cover" />
+                    <button type="button" onClick={() => setGallery((g2) => g2.filter((_, j) => j !== i))}
+                      className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-ink text-ivory shadow transition hover:bg-melo"
+                      aria-label={`Quitar foto ${i + 1}`}>
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            <label className="cursor-pointer rounded-xl border border-dashed border-ink/20 px-3 py-2 text-xs text-ink-soft hover:bg-cream">
+              <Images className="mr-1 inline h-3.5 w-3.5" /> Agregar foto a la galería
+              <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => {
+                const fs = Array.from(e.target.files || []);
+                if (!fs.length) return;
+                let pending = fs.length;
+                const acc: string[] = [];
+                fs.forEach((f) => compressImage(f, (v) => {
+                  acc.push(v);
+                  if (--pending === 0) setGallery((g) => [...g, ...acc].slice(0, 12));
+                }));
+              }} />
+            </label>
+            <p className="text-[11px] text-ink-soft">Hasta 12 fotos. La portada va primero; con una sola foto adicional la ficha muestra carrusel con flechas y puntos.</p>
+          </div>
+
           <div className="flex items-center gap-2"><Switch checked={p.memberOnly} onCheckedChange={(c) => setP({ ...p, memberOnly: c })} id="prd-member" /><Label htmlFor="prd-member">Exclusivo para socios</Label></div>
           <div className="flex items-center gap-2"><Switch checked={p.active} onCheckedChange={(c) => setP({ ...p, active: c })} id="prd-active" /><Label htmlFor="prd-active">Activo</Label></div>
         </div>
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="outline" onClick={onClose}>Cancelar</Button>
-          <Button className="bg-ink text-ivory hover:bg-ink/80" disabled={!p.name.trim()} onClick={() => onSave(p)}>Guardar</Button>
+          <Button className="bg-ink text-ivory hover:bg-ink/80" disabled={!p.name.trim()} onClick={() => onSave(build())}>Guardar</Button>
         </div>
       </DialogContent>
     </Dialog>
