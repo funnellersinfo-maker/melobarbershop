@@ -938,7 +938,7 @@ function ClientRewards({ client, onGo, dark, onExit }: { client: Client; onGo: (
 function ClientShop({ client, onGo, dark }: { client: Client; onGo: (t: ClientTab) => void; dark: boolean }) {
   const db = getDB();
   const membership = activeMembership(client.id);
-  const [sub, setSub] = useState<"services" | "plans" | "custom" | "shop">("services");
+  const [sub, setSub] = useState<"services" | "plans" | "custom" | "shop">("shop"); // vitrina al frente: productos primero
   const card = dark ? "border-brass/20 bg-white/5" : "border-ink/10 bg-white";
   const services = db.services.filter((s) => s.active);
   const plans = db.membershipPlans.filter((p) => p.active);
@@ -995,16 +995,21 @@ function ClientShop({ client, onGo, dark }: { client: Client; onGo: (t: ClientTa
               Como socio {membership.planName} tienes −{membership.shopDiscountPct}% en vitrina
             </div>
           ) : null}
+          {products.length === 0 ? (
+            <div className={cn("rounded-2xl border p-6 text-center text-xs opacity-60", card)}>
+              Aún no hay productos en la vitrina. Vuelve pronto 🛍️
+            </div>
+          ) : (
           <div className="grid grid-cols-2 gap-2">
             {products.map((p) => {
               const price = membership ? Math.round(p.price * (1 - membership.shopDiscountPct / 100)) : p.price;
               return (
                 <div key={p.id} className={cn("overflow-hidden rounded-2xl border", card)}>
-                  {p.photo ? <img src={p.photo} alt={p.name} className="h-28 w-full object-cover" />
-                    : <div className={cn("flex h-28 w-full items-center justify-center", dark ? "bg-white/5" : "bg-cream")}><ShoppingBag className="h-7 w-7 opacity-20" /></div>}
+                  {p.photo ? <img src={p.photo} alt={p.name} className="aspect-square w-full object-cover" />
+                    : <div className={cn("flex aspect-square w-full items-center justify-center", dark ? "bg-white/5" : "bg-cream")}><ShoppingBag className="h-7 w-7 opacity-20" /></div>}
                   <div className="p-2.5">
                     <div className="text-xs font-semibold leading-tight">{p.name}</div>
-                    <div className="text-[9px] opacity-50">{p.brand} · stock {p.stock}</div>
+                    <div className="text-[9px] opacity-50">{p.brand}</div>
                     <div className="mt-1 flex items-center justify-between">
                       <span className="font-display text-sm font-bold text-brass">{cop(price)}</span>
                       {membership && p.price > price ? <span className="text-[9px] line-through opacity-40">{cop(p.price)}</span> : null}
@@ -1014,6 +1019,7 @@ function ClientShop({ client, onGo, dark }: { client: Client; onGo: (t: ClientTa
               );
             })}
           </div>
+          )}
           <p className="mt-3 text-center text-[10px] opacity-50">Pregunta por estos productos en la barbería.</p>
         </div>
       ) : null}
