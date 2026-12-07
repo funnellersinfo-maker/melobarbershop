@@ -4,7 +4,7 @@
 // que envía el resumen al WhatsApp del negocio + perfiles públicos de barberos.
 import { useEffect, useMemo, useState } from "react";
 import { getAdminData, getDB, deviceId, effectiveFooterHours, mutateDB, type Barber, type Service, type Post, type Comment, type Product } from "@/lib/store";
-import { slotsForService, createAppointment } from "@/lib/engines/booking";
+import { slotsForService, createAppointment, isBarberDayClosed } from "@/lib/engines/booking";
 import { pullNow } from "@/lib/sync";
 import { cop } from "@/lib/money";
 import { DIAS_CORTOS, MESES_CORTOS, dateKeyInBogota, partsInBogota, addDaysKey } from "@/lib/time";
@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import {
   Scissors, CalendarDays, Clock, CheckCircle2, ChevronLeft, ChevronRight, Sparkles, Camera,
   Phone, MapPin, Settings, Star, Heart, MessageCircle, Play, ChevronDown, Send, Smartphone, X,
-  ShoppingBag, Zap,
+  ShoppingBag, Zap, CalendarX2,
 } from "lucide-react";
 
 // ============================================================ WIZARD
@@ -238,18 +238,33 @@ function BookingWizard({ onHome }: { onHome: () => void }) {
             {days.map((k) => {
               const l = dayLabel(k);
               const selected = k === date;
+              // 2.8 — estado REAL del día en el calendario del cliente: lo que
+              // el dueño bloquea en su panel se pinta aquí de una (no hay que
+              // adivinarlo tocando día por día).
+              const cerrado = !!db.blockedDates?.[k];
+              const motivo = db.blockedDates?.[k];
+              const atendido = db.barbers.some((b) =>
+                b.active && !b.removedAt && !isBarberDayClosed(db, b.id, k) &&
+                (db.availability[b.id] ?? []).some((w) => w.dayOfWeek === new Date(`${k}T12:00:00-05:00`).getDay() && w.active)
+              );
+              const bloqueado = cerrado || !atendido;
               return (
                 <button
                   key={k}
-                  onClick={() => setDate(k)}
+                  onClick={() => !bloqueado && setDate(k)}
+                  disabled={bloqueado}
+                  title={cerrado ? `Cerrado: ${motivo}` : !atendido ? "Nadie atiende ese día" : undefined}
                   className={cn(
                     "min-w-16 rounded-xl border px-3 py-2 text-center transition",
-                    selected ? "border-melo bg-melo text-ivory" : "border-ink/15 bg-ivory hover:border-brass"
+                    selected && !bloqueado ? "border-melo bg-melo text-ivory" : "border-ink/15 bg-ivory hover:border-brass",
+                    bloqueado && "cursor-not-allowed border-ink/10 bg-cream/60 opacity-45 hover:border-ink/10"
                   )}
                 >
                   <div className="text-[10px] uppercase opacity-70">{l.dow}</div>
-                  <div className="font-display text-xl font-bold">{l.day}</div>
+                  <div className={cn("font-display text-xl font-bold", bloqueado && "line-through decoration-ink/40")}>{l.day}</div>
                   <div className="text-[10px] opacity-70">{l.month}</div>
+                  {cerrado ? <div className="mt-0.5 text-[9px] font-semibold text-melo-dark">cerrado</div> : null}
+                  {!cerrado && bloqueado ? <div className="mt-0.5 text-[9px] font-semibold text-ink-soft">sin agenda</div> : null}
                 </button>
               );
             })}
@@ -918,6 +933,13 @@ export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; 
   const services = db.services.filter((s) => s.active && !s.removedAt);
   const barbers = db.barbers.filter((b) => b.active && !b.removedAt);
   const products = db.products.filter((p) => p.active && p.stock > 0); // vitrina visible en la pública
+  // 2.8 — cierres globales próximos (los que el dueño cerró desde su
+  // calendario): visibles en el hero con motivo, no solo en el wizard
+  const todayK = dateKeyInBogota(new Date());
+  const upcomingClosures = Object.entries(db.blockedDates ?? {})
+    .filter(([k]) => k >= todayK)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([k, m]) => [k, String(m)] as [string, string]);
 
   // pantalla de reseña directa: ocupa toda la vista (sin el sitio detrás)
   if (reviewFor) {
@@ -1040,6 +1062,26 @@ export function PublicView({ onLogin, onOpenClientApp }: { onLogin: () => void; 
                 ))}
                 <span className="inline-flex items-center gap-2"><CalendarDays className="h-4 w-4 text-brass" /> Reserva confirmada por WhatsApp</span>
               </div>
+
+              {/* 2.8 — cierres próximos: lo que el dueño bloquea en su
+                  calendario aparece aquí (motivo y fecha), a la vista */}
+              {upcomingClosures.length > 0 ? (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {upcomingClosures.slice(0, 3).map(([k, motivo]) => {
+                    const l = dayLabel(k);
+                    return (
+                      <span key={k} className="inline-flex items-center gap-1.5 rounded-full border border-melo/30 bg-melo/5 px-3 py-1 text-xs font-medium text-melo-dark">
+                        <CalendarX2 className="h-3.5 w-3.5" /> Cerrado {l.dow} {l.day} {l.month} · {motivo}
+                      </span>
+                    );
+                  })}
+                  {upcomingClosures.length > 3 ? (
+                    <span className="inline-flex items-center rounded-full border border-melo/30 bg-melo/5 px-3 py-1 text-xs text-melo-dark">
+                      +{upcomingClosures.length - 3} más
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
             <HeroMediaBlock />
           </div>

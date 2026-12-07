@@ -23,7 +23,7 @@ import {
   clientHistory, loyaltyProgress, redeemReward, activeMembership,
   subscribeMembership, customPackagePrice, deleteClientAccount,
 } from "@/lib/engines/clients";
-import { slotsForService, createAppointment } from "@/lib/engines/booking";
+import { slotsForService, createAppointment, isBarberDayClosed } from "@/lib/engines/booking";
 import {
   Sparkles, CalendarDays, History as HistoryIcon, Gift, ShoppingBag, Star, X,
   CheckCircle2, ChevronLeft, ChevronRight, Sun, Moon, LogOut, Bell,
@@ -671,13 +671,27 @@ function ClientBooking({ client, dark }: { client: Client; dark: boolean }) {
             {days.map((key) => {
               const d = new Date(`${key}T12:00:00-05:00`);
               const p = partsInBogota(d);
+              // 2.8 — el estado REAL del día (lo que el dueño bloquea en su
+              // calendario) se pinta aquí también, igual que en la web pública.
+              const db2 = getDB();
+              const cerrado = !!db2.blockedDates?.[key];
+              const atendido = db2.barbers.some((b) =>
+                b.active && !b.removedAt && !isBarberDayClosed(db2, b.id, key) &&
+                (db2.availability[b.id] ?? []).some((w) => w.dayOfWeek === p.dow && w.active)
+              );
+              const bloqueado = cerrado || !atendido;
               return (
-                <button key={key} onClick={() => { setDate(key); setTime(null); }}
-                  className={cn("flex w-14 shrink-0 flex-col items-center rounded-2xl border py-2 transition active:scale-95",
-                    date === key ? "border-brass bg-brass/15 ring-1 ring-brass" : card)}>
+                <button key={key} disabled={bloqueado}
+                  onClick={() => { if (!bloqueado) { setDate(key); setTime(null); } }}
+                  title={cerrado ? `Cerrado: ${db2.blockedDates?.[key]}` : !atendido ? "Nadie atiende ese día" : undefined}
+                  className={cn("flex w-14 shrink-0 flex-col items-center rounded-2xl border py-2 transition",
+                    date === key && !bloqueado ? "border-brass bg-brass/15 ring-1 ring-brass" : card,
+                    bloqueado && "cursor-not-allowed opacity-40")}>
                   <span className="text-[9px] uppercase opacity-60">{DIAS_CORTOS[p.dow]}</span>
-                  <span className="font-display text-lg font-bold">{p.day}</span>
+                  <span className={cn("font-display text-lg font-bold", bloqueado && "line-through")}>{p.day}</span>
                   <span className="text-[9px] opacity-60">{MESES_CORTOS[p.month - 1]}</span>
+                  {cerrado ? <span className="text-[8px] font-semibold text-melo">cerrado</span> : null}
+                  {!cerrado && bloqueado ? <span className="text-[8px] font-semibold opacity-60">sin agenda</span> : null}
                 </button>
               );
             })}

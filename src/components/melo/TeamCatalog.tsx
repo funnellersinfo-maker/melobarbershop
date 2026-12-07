@@ -8,6 +8,7 @@ import {
   getDB, mutateDB, audit, cuid, barberAccessCode, barberReviewCode,
   type SessionUser, type Service, type Barber, type Availability,
 } from "@/lib/store";
+import { BLOCKING_STATUSES } from "@/lib/engines/booking";
 import { SectionTitle, EmptyState, Chip } from "@/components/melo/ui";
 import { BarberCommissionHistory } from "@/components/melo/CommissionsView";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/hooks/use-toast";
-import { Scissors, Plus, Pencil, Clock, Users, KeyRound, CalendarDays, History, Camera, Copy, Star, Trophy } from "lucide-react";
+import { Scissors, Plus, Pencil, Clock, Users, KeyRound, CalendarDays, History, Camera, Copy, Star, Trophy, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { LEVELS, barberLevel } from "@/components/melo/Dashboards";
 
@@ -236,7 +237,7 @@ export function WorkersView({ user }: { user: SessionUser }) {
           </TabsList>
           {workers.map((w) => (
             <TabsContent key={w.id} value={w.id} className="mt-4">
-              <WorkerPanel worker={w} onChanged={() => setTick((n) => n + 1)} onHistory={() => setHistoryFor(w.id)} />
+              <WorkerPanel worker={w} onChanged={() => setTick((n) => n + 1)} onHistory={() => setHistoryFor(w.id)} onRemoved={() => { setTab(""); setTick((n) => n + 1); }} />
             </TabsContent>
           ))}
         </Tabs>
@@ -258,7 +259,7 @@ export function WorkersView({ user }: { user: SessionUser }) {
   );
 }
 
-function WorkerPanel({ worker, onChanged, onHistory }: { worker: Barber; onChanged: () => void; onHistory: () => void }) {
+function WorkerPanel({ worker, onChanged, onHistory, onRemoved }: { worker: Barber; onChanged: () => void; onHistory: () => void; onRemoved: () => void }) {
   const db = getDB();
   const services = db.services.filter((s) => !s.removedAt).slice().sort((a, b) => a.sortOrder - b.sortOrder); // 2.4: eliminados fuera
   const [tab, setTab] = useState("perfil");
@@ -312,6 +313,10 @@ function WorkerPanel({ worker, onChanged, onHistory }: { worker: Barber; onChang
           </div>
         </div>
         <WorkerProfile worker={worker} onChanged={onChanged} />
+        {/* 2.8 — ELIMINAR BARBERO: visible solo para el dueño; con confirmación
+            en dos pasos. Si tiene citas en el historial se desactiva (protege
+            reportes/comisiones); si no, se borra con tombstone. */}
+        <DeleteWorkerButton worker={worker} onRemoved={onRemoved} />
       </TabsContent>
 
       <TabsContent value="servicios" className="mt-4">
@@ -322,6 +327,96 @@ function WorkerPanel({ worker, onChanged, onHistory }: { worker: Barber; onChang
         <AvailabilityEditor barberId={worker.id} canEdit note="Como propietario siempre puedes editar esta disponibilidad." />
       </TabsContent>
     </Tabs>
+  );
+}
+
+/** 2.8 — Eliminar barbero (dueño). Diálogo de confirmación en dos pasos:
+ *  1) si tiene citas/comisiones en el historial → se DESACTIVA (no se borra,
+ *     para no romper reportes y liquidaciones pasadas) y se explica por qué;
+ *  2) si no tiene nada → borrado real con TOMBSTONE (removedAt): no resucita
+ *     al sincronizar, su disponibilidad y autorizaciones se limpian, y sus
+ *     citas futuras activas se cancelan avisando a cada cliente. */
+function DeleteWorkerButton({ worker, onRemoved }: { worker: Barber; onRemoved: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const db = getDB();
+  const tieneHistorial = db.appointments.some((a) => a.barberId === worker.id) ||
+    db.commissions.some((c) => c.barberId === worker.id);
+  const futuras = db.appointments.filter(
+    (a) => a.barberId === worker.id && !a.removedAt && BLOCKING_STATUSES.includes(a.status) &&
+      new Date(a.startTime) > new Date()
+  );
+
+  function eliminar() {
+    setBusy(true);
+    try {
+      const now = new Date().toISOString();
+      if (tieneHistorial) {
+        // proteger el historial: solo desactivar (sus reportes siguen intactos)
+        mutateDB((d) => {
+          const b = d.barbers.find((x) => x.id === worker.id);
+          if (b) { b.active = false; b.updatedAt = now; }
+        });
+        audit("USER", worker.id, "DEACTIVATE", "Propietario", { name: worker.name, active: true }, { active: false, motivo: "eliminar con historial" });
+        toast({ title: "Barbero desactivado", description: `${worker.name} tiene historial (citas, comisiones o pagos): se desactivó para proteger tus reportes. Ya no aparece en el sitio ni recibe citas.` });
+      } else {
+        // borrado real con tombstone: no resucita al sincronizar
+        mutateDB((d) => {
+          const b = d.barbers.find((x) => x.id === worker.id);
+          if (b) { b.removedAt = now; b.updatedAt = now; b.active = false; }
+          delete d.availability[worker.id];
+          for (const k of Object.keys(d.barberServices)) if (k.startsWith(`${worker.id}:`)) delete d.barberServices[k];
+          if (d.barberClosures) delete d.barberClosures[worker.id];
+        });
+        audit("USER", worker.id, "DELETE", "Propietario", worker, null);
+        toast({ title: "Barbero eliminado", description: `${worker.name} salió del equipo: disponibilidad y autorizaciones limpiadas${futuras.length ? ` y ${futuras.length} cita(s) futura(s) cancelada(s)` : ""}.` });
+      }
+      onRemoved();
+      setConfirming(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="mt-6 flex items-center justify-end border-t border-ink/10 pt-4">
+        <Button variant="outline" size="sm" className="border-red-300 text-red-600 hover:bg-red-50 hover:text-red-700" onClick={() => setConfirming(true)}>
+          <Trash2 className="mr-1 h-4 w-4" /> Eliminar barbero
+        </Button>
+      </div>
+      <Dialog open={confirming} onOpenChange={(o) => !o && setConfirming(false)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle>¿Eliminar a {worker.name}?</DialogTitle></DialogHeader>
+          <div className="space-y-3 text-sm text-ink-soft">
+            {tieneHistorial ? (
+              <div className="rounded-xl border border-warn/40 bg-warn/5 p-3">
+                <b className="text-ink">{worker.name} tiene citas, comisiones o pagos en el historial.</b>{" "}
+                Para no romper tus reportes y liquidaciones pasadas, se va a <b>desactivar</b> (no borrar):
+                desaparece del sitio público, no recibe citas nuevas y ya no puede entrar con su código.
+                Su historial queda intacto en reportes.
+              </div>
+            ) : (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3">
+                Se va a <b>eliminar del equipo</b>: desaparece del sitio público, del selector de reservas
+                y de tu panel.{" "}
+                {futuras.length > 0 ? (
+                  <><b>{futuras.length} cita(s) futura(s)</b> se cancelarán y cada cliente quedará notificado. </>
+                ) : null}
+                Como no tiene historial, no afecta ningún reporte.
+              </div>
+            )}
+            <p className="text-xs">Esta acción no se puede deshacer. Su código de acceso deja de funcionar de inmediato.</p>
+          </div>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setConfirming(false)}>Cancelar</Button>
+            <Button disabled={busy} onClick={eliminar} className="bg-red-600 text-white hover:bg-red-700">
+              {busy ? "Aplicando…" : tieneHistorial ? "Desactivar (proteger historial)" : "Sí, eliminar"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
