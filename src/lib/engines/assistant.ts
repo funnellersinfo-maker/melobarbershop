@@ -315,7 +315,12 @@ function helpReply(): AssistantReply {
   return {
     ok: true,
     text:
-      "Soy la IA interna de tu barbería y puedo cambiar TODO en tiempo real. Escríbeme como sea, entiendo aunque escribas rápido:\n" +
+      "Soy tu IA interna: operador de la plataforma y consultor de negocio.\n\n" +
+      "🔵 CONSULTOR (pregúntame lo que sea, respondo con TUS datos reales):\n" +
+      "• «¿cómo va mi barbería? dame un análisis» · «dame ideas para crecer»\n" +
+      "• «cómo corto los no-shows» · «ideas de marketing» · «cómo fidelizo clientes»\n" +
+      "• «qué precios me conviene» · «cómo vendo más productos»\n\n" +
+      "🛠️ OPERADOR (aplico cambios en tiempo real):\n" +
       "• «bloquea el 24 que vamos a fumigar» / «cerramos el 25 por vacaciones»\n" +
       "• «abre de nuevo el 24» / «qué días hay cerrados?»\n" +
       "• «crea el servicio Fade de 30 mil, 45 minutos»\n" +
@@ -1084,6 +1089,17 @@ export function runAssistantCommand(raw: string): AssistantReply {
     hint = missing;
   }
 
+  // ---- 2.9 CONSULTOR DE NEGOCIO: TODO lo que no es un comando ----
+  // Antes: cualquier pregunta que no encajaba en un ejecutor caía en "No
+  // entendí esa orden". Ahora el asistente responde SIEMPRE: analiza el
+  // estado real de la barbería (agenda, clientes, dinero, servicios) y da
+  // diagnóstico y recomendaciones concretas, como un consultor.
+  {
+    const qA = deepNorm(raw);
+    const adv = businessAdvisor(qA, raw);
+    if (adv) return adv;
+  }
+
   // ---- sin intención reconocida: respuesta útil ----
   const q = deepNorm(raw);
   const ctx: Ctx = { raw, q, dates: extractDates(q), money: extractMoney(q), times: parseTimes(q), mins: minutesFrom(q) };
@@ -1170,4 +1186,189 @@ function askFor(id: string, ctx: Ctx): AssistantReply {
     default:
       return { ok: false, text: "Casi lo tengo. Dame un poco más de detalle y lo hago al instante." };
   }
+}
+
+
+// ============================================================ 2.9 CONSULTOR DE NEGOCIO
+// Analiza el estado REAL del DB y responde preguntas abiertas: ideas para
+// crecer, cómo va el negocio, qué mejorar, marketing, precios… Todo con
+// números reales de ESTA barbería (no genéricos). Se llama solo cuando
+// ningún ejecutor de acción pudo interpretar la frase.
+
+type Kpi = {
+  barberos: number;
+  servicios: number;
+  productos: number;
+  clientes: number;
+  clientesSinNombre: number;
+  completadas: number;
+  canceladas: number;
+  noshow: number;
+  futuras: number;
+  ingresosCompletados: number;
+  ingresoPromedio: number;
+  topServicios: Array<{ name: string; count: number }>;
+  sociosMembresia: number;
+  serviciosBarbero: number;
+};
+
+function computeKpis(db: ReturnType<typeof getDB>): Kpi {
+  const activos = db.appointments.filter((a) => !a.removedAt);
+  const completadas = activos.filter((a) => a.status === "COMPLETED");
+  const noshow = activos.filter((a) => a.status === "NO_SHOW").length;
+  const canceladas = activos.filter((a) => a.status === "CANCELLED").length;
+  const futuras = activos.filter(
+    (a) => (a.status === "RESERVED" || a.status === "CONFIRMED") && new Date(a.startTime) > new Date()
+  ).length;
+  const ingresos = completadas.reduce((s, a) => s + (a.priceSnapshot - a.discount), 0);
+  const counts = new Map<string, number>();
+  for (const a of completadas) counts.set(a.serviceId, (counts.get(a.serviceId) ?? 0) + 1);
+  const topServicios = Array.from(counts.entries())
+    .map(([id, count]) => ({ name: db.services.find((s) => s.id === id)?.name ?? "?", count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 3);
+  const socios = db.memberships.filter((m) => m.status === "ACTIVE").length;
+  const clientes = db.clients.filter((c) => !c.deletedAt);
+  const sinNombre = clientes.filter((c) => !c.firstName.trim() && !c.lastName.trim()).length;
+  const autorizaciones = Object.values(db.barberServices).filter(Boolean).length;
+  return {
+    barberos: db.barbers.filter((b) => b.active && !b.removedAt).length,
+    servicios: db.services.filter((s) => s.active && !s.removedAt).length,
+    productos: db.products.filter((p) => p.active).length,
+    clientes: clientes.length,
+    clientesSinNombre: sinNombre,
+    completadas: completadas.length,
+    canceladas,
+    noshow,
+    futuras,
+    ingresosCompletados: ingresos,
+    ingresoPromedio: completadas.length ? Math.round(ingresos / completadas.length) : 0,
+    topServicios,
+    sociosMembresia: socios,
+    serviciosBarbero: autorizaciones,
+  };
+}
+
+/** Tópicos que el consultor reconoce (siempre amplios, nunca "no entendí"). */
+function businessAdvisor(q: string, raw: string): AssistantReply | null {
+  const db = getDB();
+  const k = computeKpis(db);
+
+  const pregunta =
+    /(idea|ideas|crecer|crecimiento|crece|aumenta|aument|r[gu]es|aumentar|mejorar|mejora|negocio|consejo|consejos|sugerencia|sugerencias|recomienda|recomendacion|estrategia|tactic|tactic|promo|promocion|marketing|publicidad|vender|ventas|ingreso|ingresos|dinero|ganancia|ganancias|utilidad|cliente|clientes|fideliza|retener|precio|precios|cobrar|tarifa|competencia|compite|analisis|analiza|como va|como vamos|diagnostico|estado|resumen|numero|numeros|metrica|metricas|indicador|kpi|no show|noshow|incomparecencia|falla|problema|dolor|riesgo|plan|futuro|expandir|sucursal|empleado|equipo|barbero|barberos|producto|productos|membresia|membresias|ingreso|horario|agenda|ocupacion|llena|vacio|optimiza|productividad|tip|tips)/i.test(q)
+    || /\?/.test(raw.trim())
+    || raw.trim().toLowerCase().startsWith("como")
+    || raw.trim().toLowerCase().startsWith("que ")
+    || raw.trim().toLowerCase().startsWith("cual");
+
+  if (!pregunta) return null;
+
+  // ---- diagnóstico general (base de todas las respuestas) ----
+  const diag: string[] = [];
+  const totalRealizables = k.completadas + k.noshow + k.canceladas;
+  if (totalRealizables > 0) {
+    const tasaNoShow = Math.round((k.noshow / totalRealizables) * 100);
+    const tasaCancel = Math.round((k.canceladas / totalRealizables) * 100);
+    if (tasaNoShow >= 30) diag.push(`⚠️ ${tasaNoShow}% de tus citas terminan en NO-SHOW (${k.noshow} de ${totalRealizables}): es tu fuga de plata más grande. Cada silla vacía por un no-show es un cupo que otro cliente pagaría.`);
+    else if (tasaNoShow >= 15) diag.push(`· ${tasaNoShow}% de no-shows (${k.noshow}): está en el rango típico de barberías, pero se puede recortar con recordatorios más certeros.`);
+    if (tasaCancel >= 20) diag.push(`· ${tasaCancel}% de cancelaciones: revisa si se concentran en un día/hora o en un barbero concreto.`);
+  }
+  if (k.clientesSinNombre > 0) {
+    diag.push(`· ${k.clientesSinNombre} contacto(s) del CRM están sin nombre: con el lápiz de editar (nuevo en tu CRM) complétalos — un nombre propio en los avisos multiplica la respuesta.`);
+  }
+  if (k.sociosMembresia > 0) diag.push(`· ${k.sociosMembresia} membresía(s) activa(s): base de ingresos recurrentes que ya funciona — protégelas.`);
+  else diag.push("· Aún nadie tiene membresía: es la palanca de ingreso recurrente sin tocar (tienes los planes ya configurados).");
+  if (k.productos === 0) diag.push("· Sin productos en vitrina: la venta de productos (pomadas, ceras, aceites) es margen puro sobre el cliente que YA está sentado.");
+  if (k.barberos <= 1) diag.push("· Un solo barbero activo: tu capacidad total depende de una persona — enferma un día y la barbería cierra.");
+  if (k.futuras < 3) diag.push(`· Solo ${k.futuras} cita(s) futuras en agenda: la ocupación de esta semana está baja; pídele a tu IA o al CRM empujar una promo.`);
+
+  const topTxt = k.topServicios.length
+    ? k.topServicios.map((t) => `${t.name} (${t.count})`).join(", ")
+    : "aún sin historial suficiente";
+
+  const ideas = [
+    `Combos y_up-selling: tu ticket promedio es ${fmtMoney(k.ingresoPromedio)} — arma un combo "corte + barba" (−10% junta dos servicios y sube el ticket a ~${fmtMoney(Math.round(k.ingresoPromedio * 1.6))}).`,
+    `Anti no-show: pide confirmación 2 horas antes por WhatsApp ("responde 1 para confirmar, 2 para reprogramar") — las barberías que lo aplican cortan el no-show a la mitad. Además: el cliente que no confirma libera su cupo para caminantes.`,
+    `Membresías empujadas: ofrece "paga 5 cortes, el 6º va gratis" o membresía mensual con prioridad de agenda — ingresos recurrentes que no dependen de que el cliente se acuerde de ti.`,
+    `Productos en la silla: cuando el barbero termine el corte, que muestre la pomada/cera usada y la ofrezca al precio de vitrina: conversión típica 1 de cada 5-8 clientes sin gastar en publicidad.`,
+    "Referidos: «trae un amigo y el próximo corte de ambos queda a mitad de precio» — tu cliente feliz hace de vendedor y solo pagas cuando YA vino alguien nuevo.",
+    "Horas valle llenas: identifica tus horas más vacías (la agenda te lo muestra) y lánzalas como «hora feliz» con descuento fijo; una silla vacía no se recupera.",
+    "Vitrina visible + WhatsApp: tus productos tienen ficha y pedido por WhatsApp — publícalo en estados/grupos del barrio, el vecino que no se corta contigo sí compra producto.",
+    "Foto antes/después: pide a cada cliente feliz una foto del resultado y publícala con su permiso — es tu mejor publicidad y cuesta cero.",
+  ];
+
+  const marketing = [
+    "Estados de WhatsApp con foto del día: el «antes/después» de un fade bien hecho genera más mensajes que cualquier anuncio pagado.",
+    "Reseñas: cada cita completada puede pedir la reseña con el código público de reseñas del barbero — pide 1 reseña por día y en un mes tienes un catálogo social que Google premia.",
+    "Geografía: si atiendes a un barrio concreto, un volante con QR de tu web (10 min de diseño) en los negocios vecinos rinde más que publicidad digital amplia.",
+  ];
+
+  // ---- elegir el foco por el matiz de la pregunta ----
+  let foco: string[] = ideas.slice(0, 4);
+  let titulo = "💡 Análisis de tu barbería + ideas para crecer";
+  if (/(marketing|publicidad|anunci|promo|promocion|darse a conocer|visibilidad|atr)/.test(q)) {
+    foco = marketing;
+    titulo = "📣 Marketing para llenar la agenda";
+  } else if (/(precio|precios|cobrar|tarifa|caro|barato|descuento)/.test(q)) {
+    foco = [
+      `Tu ticket promedio actual es ${fmtMoney(k.ingresoPromedio)} por servicio terminado.`,
+      "Sube precio solo donde hay demanda: si tu top servicio (" + (k.topServicios[0]?.name ?? "el más pedido") + ") llena agenda, ese aguanta +10-15% sin perder clientes.",
+      "Combos > descuentos: un descuento suelto regala margen; un combo sube el ticket promedio y el cliente siente más valor.",
+      "Prueba ancla: mostrar el combo completo arriba del suelto hace que el suelto parezca barato sin tocar su precio.",
+    ];
+    titulo = "💵 Estrategia de precios con tus números";
+  } else if (/(no ?show|noshow|no vino|no apareció|incomparecencia|vacio en agenda|hueco)/.test(q)) {
+    foco = [
+      `Hoy: ${k.noshow} no-shows sobre ${totalRealizables} citas con desenlace (${totalRealizables ? Math.round((k.noshow / totalRealizables) * 100) : 0}%).`,
+      "Confirmación 2h antes por WhatsApp con «responde 1 para confirmar» — la fricción de responder casi nada elimina al impulsivo que no piensa venir.",
+      "Los reincidentes de no-show (búscalos en el CRM por su historial) pueden pasar a «reserva con confirmación manual»: te avisa y decides.",
+      "Registro de pago parcial o abono para horas punta: un cliente que ya dejó plata no olvida la cita.",
+    ];
+    titulo = "🛡️ Cómo cortar los no-shows";
+  } else if (/(membresia|fideliza|retener|recurrente|suscripcion)/.test(q)) {
+    foco = [
+      `Tienes ${k.clientes} clientes registrados y ${k.sociosMembresia} con membresía activa.`,
+      "La membresía con prioridad de agenda («socios se agendan primero») vende por sí sola en semanas pico.",
+      "Paga-5-lleva-6 es la mecánica más fácil de explicar y de vender en la silla, al terminar el corte (momento de máxima satisfacción).",
+      "Avisa el estado de puntos/recompensas por WhatsApp tras cada visita — el cliente que sabe que está a 1 visita del premio vuelve.",
+    ];
+    titulo = "💎 Ingreso recurrente y fidelización";
+  } else if (/(producto|productos|vitrina|vender producto|pomada|cera|aceite)/.test(q)) {
+    foco = [
+      `Tienes ${k.productos} producto(s) activos en vitrina (pedido directo por WhatsApp).`,
+      "Regla de la silla: el barbero que usó la pomada en el corte la ofrece él mismo — nadie vende mejor que quien la acaba de usar.",
+      "Muestra física: 3-4 productos visibles en el mostrador, no más: muchos productos paralizan, pocos convierten.",
+      "Combo producto+corte: «corte + la pomada que te puse» a precio conjunto sube ticket sin tocar el precio del corte.",
+    ];
+    titulo = "🛒 Venta de productos en la barbería";
+  } else if (/(equipo|barbero|barberos|empleado|contratar|capacitar|productividad)/.test(q)) {
+    foco = [
+      `Hoy: ${k.barberos} barbero(s) activo(s) y ${k.servicios} servicios con ${k.serviciosBarbero} autorizaciones barbero-servicio.`,
+      "Especialización: cada barbero con 1-2 señales de identidad propias (diseño, navaja, niños) — así el cliente ELIGE por nombre y no por disponibilidad.",
+      "Antes de contratar: mide tus horas punta reales en la agenda; contratar por horas valle llenas es mas rentable que por demanda pico.",
+      "Comisiones por desempeño: un punto extra de comisión al barbero con menos no-shows alinea el incentivo con el negocio.",
+    ];
+    titulo = "👥 Equipo y productividad";
+  } else if (/(como va|como vamos|analisis|diagnostico|estado|resumen|numero|metrica|kpi|informe)/.test(q)) {
+    foco = [];
+    titulo = "📊 Cómo va tu barbería hoy";
+  }
+
+  const partes: string[] = [];
+  partes.push(titulo);
+  partes.push(
+    `Tus números reales ahora: ${k.completadas} citas completadas, ${k.noshow} no-shows, ${k.canceladas} canceladas, ${k.futuras} futuras en agenda · ${k.clientes} clientes registrados (${k.sociosMembresia} con membresía) · ${k.barberos} barbero(s), ${k.servicios} servicios, ${k.productos} productos · ingreso por cita ${fmtMoney(k.ingresoPromedio)} · servicios top: ${topTxt}.`
+  );
+  if (diag.length) partes.push("Diagnóstico con tus datos:\n" + diag.join("\n"));
+  if (foco.length) partes.push("Acciones concretas (ordenadas por impacto):\n" + foco.map((f, i) => `${i + 1}. ${f}`).join("\n"));
+  partes.push(
+    "Esto lo calculo con tu agenda y tu CRM reales, no con plantillas: pregúntame también por marketing, precios, no-shows, membresías, productos o equipo — o sigue operando con comandos («bloquea el 24», «el fade vale 30 mil») y yo los aplico ya."
+  );
+
+  return {
+    ok: true,
+    text: partes.join("\n\n"),
+    actions: ["consultor:diagnostico"],
+    confidence: 8,
+  };
 }

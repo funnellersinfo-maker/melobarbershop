@@ -436,6 +436,7 @@ export type TimeBlock = {
   /** Tombstone: el bloqueo fue ELIMINADO en el sello indicado; evita que el
    *  sync lo traiga de vuelta desde un dispositivo con copia vieja. */
   removedAt?: string;
+  updatedAt?: string; // 2.9 sello: creación/borrado deliberado gana el merge del sync
 };
 
 export const DEVICE_ID_KEY = "melo.deviceId.v1";

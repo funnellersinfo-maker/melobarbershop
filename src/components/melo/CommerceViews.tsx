@@ -12,6 +12,7 @@ import {
 } from "@/lib/store";
 import { useMeloDB, SectionTitle, EmptyState, Chip } from "@/components/melo/ui";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -22,7 +23,7 @@ import { cn } from "@/lib/utils";
 import { cop } from "@/lib/money";
 import { fmtDateMedium, partsInBogota, MESES_CORTOS } from "@/lib/time";
 import {
-  setClientBlocked, deleteClientAccount, setMembershipStatus,
+  setClientBlocked, deleteClientAccount, setMembershipStatus, updateClientAccount,
 } from "@/lib/engines/clients";
 import {
   Users, Gift, Crown, ShoppingBag, Megaphone, Plus, Trash2, Eye, EyeOff, Star,
@@ -50,6 +51,7 @@ export function CrmView() {
   const clients = [...alive].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const members = db.memberships.filter((m) => m.status === "ACTIVE");
   const [q, setQ] = useState("");
+  const [editFor, setEditFor] = useState<Client | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Client | null>(null);
   const [deletePhone, setDeletePhone] = useState("");
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -143,6 +145,13 @@ export function CrmView() {
                     <td className="p-3">
                       <div className="flex items-center justify-end gap-1">
                         <button
+                          onClick={() => setEditFor(c)}
+                          title="Editar contacto: nombre, celular y notas"
+                          className="rounded-lg p-2 text-ink/50 transition hover:bg-brass/10 hover:text-brass-dark"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
                           onClick={() => toggleBlocked(c)}
                           title={c.blocked ? "Desbloquear: el cliente vuelve a poder entrar a la app y reservar" : "Bloquear: el cliente no podrá entrar a la app ni reservar (su historial queda intacto)"}
                           className={cn(
@@ -168,6 +177,8 @@ export function CrmView() {
           </table>
         </div>
       )}
+
+      {editFor ? <EditClientDialog client={editFor} onClose={() => setEditFor(null)} /> : null}
 
       {deleted.length > 0 ? (
         <div className="mt-5">
@@ -228,6 +239,60 @@ export function CrmView() {
 }
 
 // ============================================================ FIDELIZACIÓN (RECOMPENSAS)
+// ============================================================ 2.9 EDITAR CONTACTO CRM
+function EditClientDialog({ client, onClose }: { client: Client; onClose: () => void }) {
+  const [firstName, setFirstName] = useState(client.firstName);
+  const [lastName, setLastName] = useState(client.lastName);
+  const [phone, setPhone] = useState(client.phone);
+  const [notes, setNotes] = useState(client.notes ?? "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const actor = getSession()?.name ?? "Panel";
+
+  function save() {
+    setErr(null);
+    if (!firstName.trim() && !lastName.trim()) { setErr("Escribe al menos un nombre o apellido."); return; }
+    setBusy(true);
+    try {
+      const res = updateClientAccount(client.id, { firstName, lastName, phone, notes }, actor);
+      if (!res.ok) { setErr(res.reason ?? "No se pudo guardar."); return; }
+      toast({ title: "Contacto actualizado", description: `${firstName.trim() || lastName.trim()} · cambios visibles en todos los dispositivos.` });
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => (o ? undefined : onClose())}>
+      <DialogContent className="max-w-md">
+        <DialogHeader><DialogTitle>Editar contacto</DialogTitle></DialogHeader>
+        <div className="grid gap-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-1"><Label>Nombre</Label><Input value={firstName} onChange={(e) => setFirstName(e.target.value)} placeholder="Ej: Juan" /></div>
+            <div className="grid gap-1"><Label>Apellido</Label><Input value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder="Ej: Pérez" /></div>
+          </div>
+          <div className="grid gap-1">
+            <Label>Celular (su llave para entrar a la app)</Label>
+            <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+57 3XX XXX XXXX" />
+            <p className="text-xs text-ink-soft">Si lo cambias, el cliente entrará con el celular nuevo. No puede repetirse con otra cuenta.</p>
+          </div>
+          <div className="grid gap-1">
+            <Label>Notas internas (solo tu equipo las ve)</Label>
+            <Textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Preferencias, alergias, recomendaciones…" />
+          </div>
+          {err ? <div className="rounded-lg bg-melo/10 p-2 text-sm text-melo-dark">{err}</div> : null}
+        </div>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+          <Button disabled={busy} onClick={save} className="bg-melo hover:bg-melo-dark text-ivory">{busy ? "Guardando…" : "Guardar cambios"}</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+
 export function LoyaltyView() {
   const tick = useTick();
   const db = getDB();

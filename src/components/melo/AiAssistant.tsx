@@ -14,21 +14,22 @@ import { runAssistantCommand } from "@/lib/engines/assistant";
 type Msg = { role: "user" | "ai"; text: string; ok: boolean };
 
 const EXAMPLES = [
+  "¿Cómo va mi barbería? Dame un análisis",
+  "Dame ideas para crecer y ganar más",
+  "¿Cómo corto los no-shows de mi agenda?",
+  "Ideas de marketing para llenar la semana",
   "Bloquea el 24 de noviembre que vamos a fumigar",
-  "Cambia la frase del membrete a: Tu estilo, nuestra pasión",
   "El corte clásico ahora vale 40 mil",
-  "Crea el barbero Luis",
-  "Horario de Ronald: martes a sábado de 9 a 18",
-  "¿Cuántas citas hay mañana?",
 ];
 
 const WELCOME: Msg = {
   role: "ai",
   ok: true,
   text:
-    "¡Hola! Soy tu IA interna de administración. Pídeme cambios como vengan a tu mente —entiendo aunque escribas rápido o con errores—:\n" +
-    "bloquear días (fumigación, vacaciones), precios, horarios, servicios, el membrete y el WhatsApp, citas, gastos… " +
-    "Todo se aplica en tiempo real y queda en el Historial. Escribe «ayuda» para ver ejemplos.",
+    "¡Hola! Soy tu IA interna: tu operador Y tu consultor.\n" +
+    "· Cambios en vivo: «bloquea el 24 que fumigamos», «el fade vale 30 mil», «horario de Ronald: 9 a 18»… se aplican al momento.\n" +
+    "· Análisis y ideas: pregúntame «¿cómo va mi barbería?», «dame ideas para crecer», «cómo corto los no-shows» — te respondo con TUS números reales (agenda, CRM, dinero).\n" +
+    "Todo cambio queda en el Historial; el análisis jamás toca datos.",
 };
 
 export function AiAssistant() {

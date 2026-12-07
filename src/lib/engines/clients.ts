@@ -335,6 +335,51 @@ export function setClientBlocked(clientId: string, blocked: boolean, actorName: 
   return true;
 }
 
+/** 2.9 — Editar un contacto del CRM: nombre, celular y notas internas.
+ *  El dueño lo pide con el lápiz de la tabla; los cambios viajan sellados
+ *  (updatedAt) para que ningún dispositivo con copia vieja los revierta.
+ *  El celular se re-normaliza a E.164 (mismo formato del registro por OTP). */
+export function updateClientAccount(
+  clientId: string,
+  patch: { firstName?: string; lastName?: string; phone?: string; notes?: string },
+  actorName: string,
+): { ok: boolean; reason?: string; client?: Client } {
+  const db = getDB();
+  const c = db.clients.find((x) => x.id === clientId);
+  if (!c || c.deletedAt) return { ok: false, reason: "La cuenta no existe o fue eliminada" };
+
+  // validar celular si llega: 10 dígitos locales → +57XXXXXXXXXX
+  let phone: string | undefined;
+  if (patch.phone !== undefined) {
+    const raw = patch.phone.trim();
+    if (raw) {
+      const digits = raw.replace(/\D/g, "");
+      if (digits.length < 7) return { ok: false, reason: "El celular parece incompleto" };
+      phone = digits.startsWith("57") && digits.length >= 12 ? `+${digits}` : `+57${digits.slice(-10)}`;
+      // unicidad: el celular es la llave de la cuenta (login por OTP)
+      const taken = db.clients.some((x) => x.id !== clientId && !x.deletedAt && x.phone === phone);
+      if (taken) return { ok: false, reason: "Otra cuenta ya usa ese celular" };
+    } else {
+      return { ok: false, reason: "El celular no puede quedar vacío" };
+    }
+  }
+
+  const before = { ...c };
+  const now = new Date().toISOString();
+  const ok = mutateDB((d) => {
+    const t = d.clients.find((x) => x.id === clientId);
+    if (!t) return;
+    if (patch.firstName !== undefined) t.firstName = patch.firstName.trim().slice(0, 40);
+    if (patch.lastName !== undefined) t.lastName = patch.lastName.trim().slice(0, 40);
+    if (phone !== undefined) t.phone = phone;
+    if (patch.notes !== undefined) t.notes = patch.notes.slice(0, 500);
+    t.updatedAt = now; // sello: la edición sobrevive el merge por id
+  });
+  if (!ok.saved) return { ok: false, reason: "No se pudo guardar (almacenamiento lleno)" };
+  audit("CLIENT", clientId, "UPDATE", actorName, before, getDB().clients.find((x) => x.id === clientId));
+  return { ok: true, client: getDB().clients.find((x) => x.id === clientId) };
+}
+
 export type DeleteAccountResult = {
   ok: boolean;
   cancelledAppointments: number; // citas activas canceladas al eliminar la cuenta

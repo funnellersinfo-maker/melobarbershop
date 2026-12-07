@@ -244,6 +244,35 @@ export function mergeStates(local: MergeSide, remote: MergeSide) {
     }
   }
   db.barberServices = mergeBarberServices(local.db.barberServices, remote.db.barberServices);
+  // 2.9 — SANEAMIENTO DE BLOQUEOS DUPLICADOS: builds viejos crearon gemelos
+  // exactos (mismo día+barbero+rango) sin sello. El síntoma en producción:
+  // el dueño borra UNO, el otro sigue vivo → "desbloqueo y al refrescar
+  // sigue bloqueado". Aquí se colapsan: por cada grupo se conserva el más
+  // reciente y los demás quedan con tombstone.
+  {
+    const tbs = (db.timeBlocks ?? []) as Array<{ id: string; dateKey: string; startMin: number; endMin: number; barberId: string; removedAt?: string | null; updatedAt?: string | null; createdAt: string }>;
+    const keyOf = (t: typeof tbs[number]) => `${t.dateKey}|${t.barberId}|${t.startMin}|${t.endMin}`;
+    const groups = new Map<string, typeof tbs>();
+    for (const t of tbs) {
+      const k = keyOf(t);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k)!.push(t);
+    }
+    const now = new Date().toISOString();
+    const cleaned: typeof tbs = [];
+    for (const [k, list] of groups) {
+      void k;
+      // primero los vivos (sin tombstone), más reciente primero
+      const vivos = list.filter((t) => !t.removedAt).sort((a, b) => String(b.updatedAt ?? b.createdAt).localeCompare(String(a.updatedAt ?? a.createdAt)));
+      const muertos = list.filter((t) => t.removedAt);
+      if (vivos.length <= 1) { cleaned.push(...list); continue; }
+      // queda UNO vivo; los gemelos vivos sobrantes mueren AHORA con sello
+      cleaned.push(vivos[0]);
+      for (const extra of vivos.slice(1)) cleaned.push({ ...extra, removedAt: now, updatedAt: now });
+      cleaned.push(...muertos);
+    }
+    db.timeBlocks = cleaned as never;
+  }
   // días cerrados (barbería completa): desempate por SELLO de última edición —
   // una apertura hecha aquí nunca es revertida por una copia vieja del servidor
   db.blockedDates = mergeBlockedDates(
@@ -443,10 +472,20 @@ async function push() {
         dirty, booted, remoteRev, lastPushRev,
       };
     }
+    // 2.9 — keepalive solo cuando el cuerpo lo permite: el límite del
+    // navegador para fetch keepalive es ~64 KB; con un payload de ~1 MB
+    // Chrome rechaza el fetch COMPLETO con "TypeError: Failed to fetch" y el
+    // PUT jamás salía (por eso la cita no llegaba al servidor). Para cuerpos
+    // grandes usamos un fetch normal: el push YA se dispara ANTES de que el
+    // wizard abra WhatsApp (pushNow en createAppointment), así no depende de
+    // que la pestaña siga viva: el fetch normal ya está en vuelo y completa.
+    const bodyStr = JSON.stringify({ rev, payload });
+    const useKeepalive = bodyStr.length < 60_000; // margen bajo el límite
     const res = await fetch(SYNC_URL, {
       method: "PUT",
       headers: { "content-type": "application/json", "x-melo-sync": SYNC_TOKEN },
-      body: JSON.stringify({ rev, payload }),
+      body: bodyStr,
+      ...(useKeepalive ? { keepalive: true } : {}),
     });
     if (res.ok) {
       remoteRev = rev;

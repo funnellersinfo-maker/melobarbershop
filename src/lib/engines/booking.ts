@@ -119,6 +119,15 @@ export function createTimeBlock(input: {
   const db = getDB();
   if (input.startMin >= input.endMin) fail("La hora de fin debe ser posterior a la de inicio");
   if (input.startMin < 0 || input.endMin > 24 * 60) fail("El rango debe estar entre 00:00 y 24:00");
+  // 2.9 — SIN DUPLICADOS NI SOLAPADOS: dos bloqueos que se pisan en el mismo
+  // día y barbero crean el síntoma "borro uno y el día sigue bloqueado"
+  // (queda el gemelo). Se rechaza si ya existe un bloqueo VIGENTE que se
+  // solape; para ampliar, se borra el viejo y se crea el rango completo.
+  const overlapping = activeTimeBlocks(db, input.dateKey, input.barberId === "ALL" ? "ALL" : input.barberId);
+  const choque = overlapping.some(
+    (tb) => tb.barberId === input.barberId && input.startMin < tb.endMin && input.endMin > tb.startMin
+  );
+  if (choque) fail("Ya existe un bloqueo en ese rango para ese día: bórralo primero si quieres cambiarlo");
   const reason = input.reason.trim() || "Bloqueado";
   const block: TimeBlock = {
     id: cuid("tblk"),
@@ -129,9 +138,15 @@ export function createTimeBlock(input: {
     reason: reason.slice(0, 80),
     createdAt: new Date().toISOString(),
     createdBy: input.createdBy,
+    updatedAt: new Date().toISOString(), // sello: edición deliberada viaja al sync
   };
   mutateDB((d) => { (d.timeBlocks ??= []).push(block); });
   audit("TIME_BLOCK", block.id, "CREATE", input.createdBy, null, block);
+  // subir YA: el bloqueo debe verse (y desbloquearse) en todos los dispositivos
+  try {
+    const { pushNow } = require("@/lib/sync") as typeof import("@/lib/sync");
+    void pushNow();
+  } catch { /* build estático */ }
   return block;
 }
 
@@ -144,9 +159,16 @@ export function deleteTimeBlock(blockId: string, actorName: string): void {
   const now = new Date().toISOString();
   mutateDB((d) => {
     const x = (d.timeBlocks ?? []).find((t) => t.id === blockId);
-    if (x) x.removedAt = now;
+    if (x) { x.removedAt = now; x.updatedAt = now; } // sello: el borrado gana el merge
   });
   audit("TIME_BLOCK", blockId, "DELETE", actorName, block, { ...block, removedAt: now });
+  // 2.9 — desbloquear es lo MÁS urgente de subir: sin este push inmediato,
+  // el desbloqueo tardaba el debounce y una pestaña cerrada lo perdía; el
+  // cliente seguía viendo la hora bloqueada "para siempre".
+  try {
+    const { pushNow } = require("@/lib/sync") as typeof import("@/lib/sync");
+    void pushNow();
+  } catch { /* build estático */ }
 }
 
 // ---------- creación ----------
@@ -275,10 +297,32 @@ export function createAppointment(input: CreateInput): Appointment {
   };
   while (codes.has(appt.code)) appt.code = appointmentCode();
 
-  mutateDB((d) => {
+  const savedOk = mutateDB((d) => {
     d.appointments.push(appt);
+    // sello de creación: sin esto, el merge por id del sync puede descartar
+    // una cita recién creada cuando compite con una copia vieja del servidor
+    appt.updatedAt = appt.createdAt;
   });
   audit("APPOINTMENT", appt.id, "CREATE", input.createdByName, null, appt);
+  // 2.9 — AGENDA EN TIEMPO REAL, SIEMPRE: subir la cita al servidor YA, sin
+  // esperar el debounce de 700 ms. El wizard público abre WhatsApp justo
+  // después de crear (window.open): eso quita el foco de la pestaña y el
+  // push programado nunca salía → la cita existía solo en ese navegador y el
+  // panel del dueño jamás la bajaba. Con pushNow el PUT sale ANTES de que
+  // el navegador se vaya a WhatsApp; y como el servidor mantiene la cita,
+  // cualquier dispositivo la ve en su próximo pull (≤4 s). Si el push no
+  // puede salir ahora (sin conexión), queda el reintento del ciclo normal.
+  try {
+    const { pushNow } = require("@/lib/sync") as typeof import("@/lib/sync");
+    void pushNow();
+  } catch {
+    /* sync no disponible (build estático): la cita queda local y saldrá en el ciclo */
+  }
+  if (!savedOk.saved) {
+    // localStorage lleno: la cita podría no persistir localmente. Aun así se
+    // devuelve (el push la subió al servidor, que es la fuente compartida).
+    console.warn("[melo] aviso: cita creada pero localStorage bajo presión");
+  }
 
   const admin = getAdminData();
   if (input.origin === "PUBLIC" && admin.notif.notifyOnBooking) {

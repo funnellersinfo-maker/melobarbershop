@@ -178,6 +178,39 @@ function mergeServerState(incoming, current) {
     if (Array.isArray(i[key])) db[key] = i[key];
   }
   if (i.barberServices) db.barberServices = { ...c.barberServices, ...i.barberServices };
+  // 2.9 — colapsar bloqueos de horas GEMELOS (mismo día+barbero+rango): un
+  // build viejo duplicaba bloqueos y el síntoma era "borro uno, al refrescar
+  // sigue bloqueado" (el gemelo seguía vivo). Queda UNO por grupo: si algún
+  // miembro tiene tombstone, el grupo completo muere (el borrado es la última
+  // palabra); si todos viven, gana el más reciente.
+  if (Array.isArray(db.timeBlocks)) {
+    const keyOf = (t) => t && `${t.dateKey}|${t.barberId}|${t.startMin}|${t.endMin}`;
+    const groups = new Map();
+    for (const t of db.timeBlocks) {
+      const k = keyOf(t);
+      if (!k) continue;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(t);
+    }
+    const stamp = (t) => Math.max(stampOf(t && t.updatedAt), stampOf(t && t.createdAt), stampOf(t && t.removedAt));
+    const out = [];
+    for (const list of groups.values()) {
+      if (list.length === 1) { out.push(list[0]); continue; }
+      const anyDead = list.some((t) => t.removedAt);
+      if (anyDead) {
+        // alguien borró el bloqueo: TODOS los gemelos mueren con ese sello
+        const deadStamp = Math.max(...list.map((t) => stampOf(t.removedAt)));
+        for (const t of list) out.push({ ...t, removedAt: t.removedAt || new Date(deadStamp).toISOString() });
+      } else {
+        // todos vivos: queda el de mayor sello; los demás mueren ahora
+        list.sort((a, b) => stamp(b) - stamp(a));
+        out.push(list[0]);
+        const now = new Date().toISOString();
+        for (const t of list.slice(1)) out.push({ ...t, removedAt: now, updatedAt: now });
+      }
+    }
+    db.timeBlocks = out;
+  }
   return { db, admin: incoming.admin || c.admin };
 }
 
