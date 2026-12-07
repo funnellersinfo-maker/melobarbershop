@@ -8,7 +8,7 @@ import {
   DIAS, MESES, dateKeyInBogota, timeHMInBogota, partsInBogota, fmtDateLong, addDaysKey,
 } from "@/lib/time";
 import {
-  getDB, mutateDB, type SessionUser, type Appointment,
+  getDB, mutateDB, barberNameById, type SessionUser, type Appointment,
 } from "@/lib/store";
 import {
   changeStatus, completeAppointment, rescheduleAppointment, deleteAppointment, registerPayment, appointmentFinancial,
@@ -75,7 +75,7 @@ export function AgendaView({ user }: { user: SessionUser }) {
       const service = db.services.find((s) => s.id === a.serviceId);
       return {
         fecha: date, hora: timeHMInBogota(new Date(a.startTime)), cita: a.code, cliente: a.clientName,
-        telefono: a.clientPhone ?? "", barbero: barber?.name ?? "", servicio: service?.name ?? "",
+        telefono: a.clientPhone ?? "", barbero: barberNameById(a.barberId, { removedMark: true }), servicio: service?.name ?? "",
         estado: a.status, origen: a.origin === "PUBLIC" ? "Web" : "Manual",
         precio: a.priceSnapshot, descuento: a.discount, neto: fin.net, pagado: fin.pagado, pendiente: fin.pendiente,
       };
@@ -285,7 +285,7 @@ export function AppointmentDetail({
               <User className="h-4 w-4 text-brass" /> {appt.clientName}
               {appt.clientPhone ? <><span className="text-ink/30">|</span><Phone className="h-4 w-4 text-brass" /> {appt.clientPhone}</> : null}
             </div>
-            <div className="mt-1 text-sm text-ink-soft">Barbero: {barber?.name}</div>
+            <div className="mt-1 text-sm text-ink-soft">Barbero: {barber ? barberNameById(barber.id, { removedMark: true }) : "—"}</div>
             {appt.notes ? <div className="mt-2 rounded-lg bg-ivory p-2 text-sm">Nota: {appt.notes}</div> : null}
             {appt.cancelReason ? <div className="mt-2 rounded-lg bg-melo/10 p-2 text-sm text-melo-dark">Motivo de cancelación: {appt.cancelReason}</div> : null}
           </div>

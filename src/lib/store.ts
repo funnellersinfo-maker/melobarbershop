@@ -1250,6 +1250,18 @@ export function setSession(s: SessionUser | null) {
 }
 
 /** Login unificado: la clave del propietario o el código único de un barbero. */
+/** 2.8.2: nombre de un barbero por id — FUNCIONA TAMBIÉN para eliminados
+ *  (tombstone): el historial (agenda, comisiones, liquidaciones, reportes)
+ *  sigue mostrando su nombre real en vez de un «—» anónimo. Con prefijo
+ *  opcional para distinguir visiblemente quién ya no está en el equipo. */
+export function barberNameById(barberId: string, opts?: { removedMark?: boolean }): string {
+  if (!barberId) return "—";
+  const b = getDB().barbers.find((x) => x.id === barberId);
+  if (!b) return "—";
+  if (b.removedAt && opts?.removedMark) return `${b.name} (fuera del equipo)`;
+  return b.name;
+}
+
 export function loginWithCode(code: string): SessionUser | null {
   const c = code.trim().toUpperCase();
   if (!c) return null;

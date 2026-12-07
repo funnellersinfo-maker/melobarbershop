@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { cop } from "@/lib/money";
 import { DIAS, fmtDateMedium, timeHMInBogota, parseHM } from "@/lib/time";
 import {
-  getDB, mutateDB, audit, cuid, barberAccessCode, barberReviewCode,
+  getDB, mutateDB, audit, cuid, barberAccessCode, barberReviewCode, pushNotification,
   type SessionUser, type Service, type Barber, type Availability,
 } from "@/lib/store";
 import { BLOCKING_STATUSES } from "@/lib/engines/booking";
@@ -336,9 +336,20 @@ function WorkerPanel({ worker, onChanged, onHistory, onRemoved }: { worker: Barb
  *  2) si no tiene nada → borrado real con TOMBSTONE (removedAt): no resucita
  *     al sincronizar, su disponibilidad y autorizaciones se limpian, y sus
  *     citas futuras activas se cancelan avisando a cada cliente. */
+/** 2.8.2 — Eliminar CUALQUIER barbero (interno, desde el panel del dueño).
+ *  Dos rutas, siempre a elección del dueño:
+ *  · ELIMINAR DEFINITIVO (default): tombstone (no resucita al sincronizar),
+ *    limpia disponibilidad/autorizaciones/cierres, cancela sus citas futuras
+ *    activas notificando a cada cliente, y NO toca el historial ya existente
+ *    (las citas/comisiones de ayer siguen en los reportes con su nombre vía
+ *    barberNameById).
+ *  · SOLO DESACTIVAR: el barbero desaparece del sitio pero conserva su
+ *    historial "vivo" (recomendado si va a volver). */
 function DeleteWorkerButton({ worker, onRemoved }: { worker: Barber; onRemoved: () => void }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<"DELETE" | "DEACTIVATE">("DELETE");
+  const [typed, setTyped] = useState("");
   const db = getDB();
   const tieneHistorial = db.appointments.some((a) => a.barberId === worker.id) ||
     db.commissions.some((c) => c.barberId === worker.id);
@@ -347,32 +358,65 @@ function DeleteWorkerButton({ worker, onRemoved }: { worker: Barber; onRemoved: 
       new Date(a.startTime) > new Date()
   );
 
-  function eliminar() {
+  /** Cancela las citas futuras activas del barbero y notifica a cada cliente
+   *  y al dueño (2.8.2: antes el diálogo lo PROMETÍA pero nunca lo hacía). */
+  function cancelarFuturas(): number {
+    let n = 0;
+    for (const a of futuras) {
+      const before = { ...a };
+      const ok = mutateDB((d) => {
+        const x = d.appointments.find((y) => y.id === a.id);
+        if (!x) return;
+        x.status = "CANCELLED";
+        x.cancelReason = `Barbero eliminado del equipo: ${worker.name}`;
+        x.updatedAt = new Date().toISOString(); // sello: sin esto la cita REVIVE como reservada al sincronizar
+      });
+      if (!ok.saved) continue;
+      audit("APPOINTMENT", a.id, "STATUS_CANCELLED", "Propietario", before, {
+        ...a, status: "CANCELLED", cancelReason: `Barbero eliminado del equipo: ${worker.name}`,
+      });
+      pushNotification("OWNER", "appointment.cancelled", "❌ Cita cancelada (barbero eliminado)",
+        `${a.code} · ${a.clientName} · ${worker.name} salió del equipo`);
+      if (a.clientId) {
+        pushNotification(`CLIENT:${a.clientId}`, "appointment.cancelled", "❌ Tu cita fue cancelada",
+          `Tu cita ${a.code} del ${a.startTime.slice(0, 10)} con ${worker.name} fue cancelada porque ese barbero salió del equipo. Reserva de nuevo con otro barbero: la app te la reagenda en segundos.`);
+      }
+      n++;
+    }
+    return n;
+  }
+
+  function aplicar() {
     setBusy(true);
     try {
       const now = new Date().toISOString();
-      if (tieneHistorial) {
-        // proteger el historial: solo desactivar (sus reportes siguen intactos)
+      if (mode === "DEACTIVATE") {
         mutateDB((d) => {
           const b = d.barbers.find((x) => x.id === worker.id);
           if (b) { b.active = false; b.updatedAt = now; }
         });
-        audit("USER", worker.id, "DEACTIVATE", "Propietario", { name: worker.name, active: true }, { active: false, motivo: "eliminar con historial" });
-        toast({ title: "Barbero desactivado", description: `${worker.name} tiene historial (citas, comisiones o pagos): se desactivó para proteger tus reportes. Ya no aparece en el sitio ni recibe citas.` });
+        audit("USER", worker.id, "DEACTIVATE", "Propietario", { name: worker.name, active: true }, { active: false });
+        toast({ title: "Barbero desactivado", description: `${worker.name} ya no aparece en el sitio ni recibe citas. Puede volver: actívalo de nuevo desde su perfil.` });
       } else {
-        // borrado real con tombstone: no resucita al sincronizar
+        const canceladas = cancelarFuturas();
         mutateDB((d) => {
+          // tombstone: el barbero eliminado NO resucita al sincronizar
           const b = d.barbers.find((x) => x.id === worker.id);
           if (b) { b.removedAt = now; b.updatedAt = now; b.active = false; }
           delete d.availability[worker.id];
           for (const k of Object.keys(d.barberServices)) if (k.startsWith(`${worker.id}:`)) delete d.barberServices[k];
           if (d.barberClosures) delete d.barberClosures[worker.id];
+          if (d.availabilityStamps) delete d.availabilityStamps[worker.id];
         });
         audit("USER", worker.id, "DELETE", "Propietario", worker, null);
-        toast({ title: "Barbero eliminado", description: `${worker.name} salió del equipo: disponibilidad y autorizaciones limpiadas${futuras.length ? ` y ${futuras.length} cita(s) futura(s) cancelada(s)` : ""}.` });
+        toast({ title: "Barbero eliminado", description:
+          `${worker.name} salió del equipo.` +
+          (canceladas > 0 ? ` Se cancelaron ${canceladas} cita(s) futura(s) y cada cliente quedó notificado.` : "") +
+          (tieneHistorial ? " Su historial pasado sigue en tus reportes con su nombre." : "") });
       }
       onRemoved();
       setConfirming(false);
+      setTyped("");
     } finally {
       setBusy(false);
     }
@@ -381,7 +425,7 @@ function DeleteWorkerButton({ worker, onRemoved }: { worker: Barber; onRemoved: 
   return (
     <>
       <div className="mt-6 flex items-center justify-end border-t border-ink/10 pt-4">
-        <Button variant="outline" size="sm" className="border-red-300 text-red-600 hover:bg-red-50 hover:text-red-700" onClick={() => setConfirming(true)}>
+        <Button variant="outline" size="sm" className="border-red-300 text-red-600 hover:bg-red-50 hover:text-red-700" onClick={() => { setMode("DELETE"); setTyped(""); setConfirming(true); }}>
           <Trash2 className="mr-1 h-4 w-4" /> Eliminar barbero
         </Button>
       </div>
@@ -389,29 +433,50 @@ function DeleteWorkerButton({ worker, onRemoved }: { worker: Barber; onRemoved: 
         <DialogContent className="max-w-md">
           <DialogHeader><DialogTitle>¿Eliminar a {worker.name}?</DialogTitle></DialogHeader>
           <div className="space-y-3 text-sm text-ink-soft">
-            {tieneHistorial ? (
-              <div className="rounded-xl border border-warn/40 bg-warn/5 p-3">
-                <b className="text-ink">{worker.name} tiene citas, comisiones o pagos en el historial.</b>{" "}
-                Para no romper tus reportes y liquidaciones pasadas, se va a <b>desactivar</b> (no borrar):
-                desaparece del sitio público, no recibe citas nuevas y ya no puede entrar con su código.
-                Su historial queda intacto en reportes.
-              </div>
+            {/* elección de ruta */}
+            <div className="grid gap-2">
+              <label className={cn("flex cursor-pointer items-start gap-3 rounded-xl border p-3",
+                mode === "DELETE" ? "border-red-300 bg-red-50" : "border-ink/10 bg-cream")}>
+                <input type="radio" className="mt-1 accent-red-600" checked={mode === "DELETE"} onChange={() => setMode("DELETE")} />
+                <span>
+                  <b className="text-ink">Eliminar definitivamente</b>
+                  <div className="text-xs">Sale del equipo, del sitio público y del selector de reservas.
+                  {futuras.length > 0 ? <> Se cancelan sus <b>{futuras.length} cita(s) futura(s)</b> y cada cliente queda notificado.</> : null}
+                  {tieneHistorial ? " Sus citas y comisiones PASADAS siguen en tus reportes (con su nombre)." : ""}
+                  </div>
+                </span>
+              </label>
+              <label className={cn("flex cursor-pointer items-start gap-3 rounded-xl border p-3",
+                mode === "DEACTIVATE" ? "border-warn bg-warn/5" : "border-ink/10 bg-cream")}>
+                <input type="radio" className="mt-1 accent-amber-600" checked={mode === "DEACTIVATE"} onChange={() => setMode("DEACTIVATE")} />
+                <span>
+                  <b className="text-ink">Solo desactivar</b>
+                  <div className="text-xs">No recibe citas ni aparece en el sitio, pero puede volver cuando quieras (recomendado si va a regresar). Nada se borra.</div>
+                </span>
+              </label>
+            </div>
+
+            {mode === "DELETE" ? (
+              <>
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs">
+                  Su código de acceso deja de funcionar de inmediato y esta acción no se puede deshacer.
+                </div>
+                <div className="grid gap-1">
+                  <Label>Escribe <b>{worker.name}</b> para confirmar</Label>
+                  <Input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={worker.name} className="border-red-200" />
+                </div>
+              </>
             ) : (
-              <div className="rounded-xl border border-red-200 bg-red-50 p-3">
-                Se va a <b>eliminar del equipo</b>: desaparece del sitio público, del selector de reservas
-                y de tu panel.{" "}
-                {futuras.length > 0 ? (
-                  <><b>{futuras.length} cita(s) futura(s)</b> se cancelarán y cada cliente quedará notificado. </>
-                ) : null}
-                Como no tiene historial, no afecta ningún reporte.
+              <div className="rounded-xl border border-warn/40 bg-warn/5 p-3 text-xs">
+                La desactivación es reversible: su pestaña sigue en Equipo con el marcador (inactivo).
               </div>
             )}
-            <p className="text-xs">Esta acción no se puede deshacer. Su código de acceso deja de funcionar de inmediato.</p>
           </div>
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="outline" onClick={() => setConfirming(false)}>Cancelar</Button>
-            <Button disabled={busy} onClick={eliminar} className="bg-red-600 text-white hover:bg-red-700">
-              {busy ? "Aplicando…" : tieneHistorial ? "Desactivar (proteger historial)" : "Sí, eliminar"}
+            <Button disabled={busy || (mode === "DELETE" && typed.trim() !== worker.name)} onClick={aplicar}
+              className={mode === "DELETE" ? "bg-red-600 text-white hover:bg-red-700" : "bg-warn text-ink hover:bg-warn/80"}>
+              {busy ? "Aplicando…" : mode === "DELETE" ? "Sí, eliminar definitivamente" : "Desactivar"}
             </Button>
           </div>
         </DialogContent>

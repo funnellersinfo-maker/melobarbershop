@@ -101,8 +101,13 @@ export function barberBreakdown(db: DB, from: Date, to: Date) {
   }
   for (const a of db.appointments) {
     if (a.status !== "COMPLETED" || !a.completedAt || !inRange(a.completedAt, from, to)) continue;
-    const row = map.get(a.barberId);
-    if (!row) continue;
+    let row = map.get(a.barberId);
+    if (!row) {
+      // 2.8.2: cita histórica de un barbero sin registro (p. ej. eliminado en
+      // una copia vieja del servidor): la venta no se descarta, fila de respaldo.
+      row = { barberId: a.barberId, barberName: "Barbero eliminado", citas: 0, brutas: 0, descuentos: 0, netas: 0, comisiones: 0, negocio: 0, cobrado: 0 };
+      map.set(a.barberId, row);
+    }
     row.citas += 1;
     row.brutas += a.priceSnapshot;
     row.descuentos += a.discount;

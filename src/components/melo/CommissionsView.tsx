@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { cop, pct } from "@/lib/money";
 import { fmtDateMedium, timeHMInBogota } from "@/lib/time";
-import { getDB, mutateDB, audit, type SessionUser, type CommissionRule, type Commission } from "@/lib/store";
+import { getDB, mutateDB, audit, barberNameById, type SessionUser, type CommissionRule, type Commission } from "@/lib/store";
 import { SectionTitle, EmptyState, Chip, Money } from "@/components/melo/ui";
 import { exportCommissionsExcel } from "@/lib/excel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -123,7 +123,7 @@ export function CommissionsView({ user }: { user: SessionUser }) {
         return {
           completada: c.snapshot.completedAt ? `${fmtDateMedium(new Date(c.snapshot.completedAt))} ${timeHMInBogota(new Date(c.snapshot.completedAt))}` : "—",
           cita: appt?.code ?? "—",
-          barbero: barber?.name ?? "—",
+          barbero: barber ? barberNameById(barber.id, { removedMark: true }) : "—",
           servicio: c.snapshot.serviceName,
           base: c.baseAmount,
           regla: c.configured
@@ -290,7 +290,7 @@ export function CommissionsView({ user }: { user: SessionUser }) {
                           {c.snapshot.completedAt ? `${fmtDateMedium(new Date(c.snapshot.completedAt))} ${timeHMInBogota(new Date(c.snapshot.completedAt))}` : "—"}
                         </TableCell>
                         <TableCell className="font-medium">{appt?.code ?? "—"}</TableCell>
-                        <TableCell className="text-sm text-ink-soft">{barber?.name ?? "—"}</TableCell>
+                        <TableCell className="text-sm text-ink-soft">{barber ? barberNameById(barber.id, { removedMark: true }) : "—"}</TableCell>
                         <TableCell className="text-sm">{c.snapshot.serviceName}</TableCell>
                         <TableCell className="text-right tabular-nums">{cop(c.baseAmount)}</TableCell>
                         <TableCell className="text-sm text-ink-soft">
@@ -520,7 +520,7 @@ export function BarberCommissionHistory({ barberId, onClose }: { barberId: strin
         return {
           completada: `${fmtDateMedium(new Date(c.snapshot.completedAt))} ${timeHMInBogota(new Date(c.snapshot.completedAt))}`,
           cita: appt?.code ?? "—",
-          barbero: barber?.name ?? "—",
+          barbero: barber ? barberNameById(barber.id, { removedMark: true }) : "—",
           servicio: c.snapshot.serviceName,
           base: c.baseAmount,
           regla: c.configured ? (c.commissionType === "PERCENT" ? `${pct(c.percent)} neta` : c.commissionType === "FIXED" ? "fijo" : "mixto") : "manual",

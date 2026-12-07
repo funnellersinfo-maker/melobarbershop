@@ -1,7 +1,7 @@
 "use client";
 // Paneles de resumen: propietario (consolidado) y barbero (métricas simples + roadmap).
 import { useEffect, useMemo, useState } from "react";
-import { getDB, getAdminData, type SessionUser } from "@/lib/store";
+import { getDB, getAdminData, barberNameById, type SessionUser } from "@/lib/store";
 import { cop } from "@/lib/money";
 import { timeHMInBogota, fmtDateMedium, dateKeyInBogota } from "@/lib/time";
 import { periodSummary, pendingReceivables } from "@/lib/engines/finance";
@@ -116,7 +116,7 @@ export function OwnerDashboard({ go }: { go: (v: string) => void }) {
                     <span className="font-semibold tabular-nums">{timeHMInBogota(new Date(a.startTime))}</span>
                     <StatusBadge status={a.status} />
                     <span className="text-ink-soft">{service?.name} · {a.clientName}</span>
-                    <Chip className="ml-auto">{barber?.name ?? "—"}</Chip>
+                    <Chip className="ml-auto">{barber ? barberNameById(barber.id) : "—"}</Chip>
                     <Chip>{a.code}</Chip>
                   </div>
                 );

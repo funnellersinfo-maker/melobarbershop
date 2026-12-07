@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { cop } from "@/lib/money";
 import { fmtDateMedium } from "@/lib/time";
-import { getDB, type SessionUser } from "@/lib/store";
+import { getDB, barberNameById, type SessionUser } from "@/lib/store";
 import { createSettlement, approveSettlement, paySettlement } from "@/lib/engines/finance";
 import { SectionTitle, EmptyState, Chip, METHOD_LABEL } from "@/components/melo/ui";
 import { exportSettlementsExcel } from "@/lib/excel";
@@ -56,7 +56,7 @@ export function SettlementsView({ user }: { user: SessionUser }) {
     exportSettlementsExcel(
       settlements.map((s) => ({
         codigo: s.code,
-        barbero: db.barbers.find((b) => b.id === s.barberId)?.name ?? "—",
+        barbero: barberNameById(s.barberId, { removedMark: true }),
         estado: s.status === "PAID" ? "Pagada" : s.status === "APPROVED" ? "Aprobada" : "Borrador",
         comisiones: s.totalCommissions,
         ajustes: s.totalAdjustments,
