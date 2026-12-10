@@ -173,9 +173,13 @@ function mergeServerState(incoming, current) {
     "membershipPlans", "memberships", "products", "campaigns", "timeBlocks", "commissionRules"]) {
     if (Array.isArray(i[key])) db[key] = mergeUnionById(i[key], c[key]);
   }
-  // catálogo y configuración: reemplazo (ediciones deliberadas del dueño)
+  // 2.9 — catálogo y equipo TAMBIÉN por id+sello (antes reemplazo ciego: un
+  // push con copia vieja de barbers PISABA la foto/perfil que el barbero
+  // acababa de guardar, y una cita confirmada volvía a "Reservada"). Con
+  // union: la copia sellada más reciente gana; el borrado viaja como
+  // tombstone removedAt y no resucita.
   for (const key of ["barbers", "services"]) {
-    if (Array.isArray(i[key])) db[key] = i[key];
+    if (Array.isArray(i[key])) db[key] = mergeUnionById(i[key], c[key]);
   }
   if (i.barberServices) db.barberServices = { ...c.barberServices, ...i.barberServices };
   // 2.9 — colapsar bloqueos de horas GEMELOS (mismo día+barbero+rango): un

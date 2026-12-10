@@ -46,6 +46,11 @@ export function smartTick(now?: Date): SmartTickResult {
     // endTime×2: un servicio que se quedó abierto también se autocorrige.
     for (const a of db.appointments) {
       if (a.status === "RESERVED" || a.status === "CONFIRMED") {
+        // 2.9 — R7: las citas MANUALES (walk-in/telefónicas) con hora pasada
+        // son clientes que ya ESTÁN en la barbería o registros de atención al
+        // momento: el auto-no-show solo aplica a reservas remotas. Anular
+        // solas las manuales convertía cada registro presencial en ausencia.
+        if (a.origin === "MANUAL") continue;
         const start = Date.parse(a.startTime);
         if (Number.isFinite(start) && start + graceMs < nowMs) {
           const barber = db.barbers.find((b) => b.id === a.barberId);
@@ -80,7 +85,10 @@ export function smartTick(now?: Date): SmartTickResult {
         }
       } else if (a.status === "IN_ATTENTION") {
         // servicio en curso que quedó abierto: se cierra como NO_SHOW
-        // (no como completado: nadie cobró ni hay comisión) tras 2× su duración
+        // (no como completado: nadie cobró ni hay comisión) tras 2× su duración.
+        // 2.9 — R7: los walk-ins/manuales no se tocan: el cliente está en la
+        // silla AHORA y el dueño la procesa cuando termine (pago, completar…).
+        if (a.origin === "MANUAL") continue;
         const end = Date.parse(a.endTime);
         const dur = end - Date.parse(a.startTime);
         if (Number.isFinite(end) && end + Math.max(dur, 30 * 60_000) < nowMs) {

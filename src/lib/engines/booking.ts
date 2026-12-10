@@ -275,6 +275,22 @@ export function createAppointment(input: CreateInput): Appointment {
     fail(`Esa hora está bloqueada${reason ? ` (${reason})` : ""}: escoge otra hora`);
   }
 
+  // 2.9 — R3: si el cliente tiene CUENTA (por teléfono) pero la reserva
+  // llega sin clientId (wizard público anónimo), se liga a su cuenta: así su
+  // app muestra el estado REAL de la cita (Confirmada/En atención/Completada)
+  // en lugar de dejarla huérfana mostrando "Reservada" para siempre.
+  let linkedClientId = input.clientId ?? null;
+  if (!linkedClientId && input.clientPhone) {
+    const digits = (s: string) => s.replace(/\D/g, "");
+    const mine = digits(input.clientPhone);
+    if (mine.length >= 10) {
+      const last10 = mine.slice(-10);
+      const match = db.clients.find(
+        (c) => !c.deletedAt && digits(c.phone).slice(-10) === last10
+      );
+      if (match) linkedClientId = match.id;
+    }
+  }
   const codes = new Set(db.appointments.map((a) => a.code));
   const appt: Appointment = {
     id: cuid("apt"),
@@ -285,7 +301,7 @@ export function createAppointment(input: CreateInput): Appointment {
     status: "RESERVED",
     clientName: input.clientName.trim(),
     clientPhone: input.clientPhone?.trim() || null,
-    clientId: input.clientId ?? null, // 2.0: cliente registrado que reserva
+    clientId: linkedClientId, // 2.0/2.9: cliente registrado que reserva (o ligado por teléfono)
     startTime: startTime.toISOString(),
     endTime: endTime.toISOString(),
     priceSnapshot: service.price,

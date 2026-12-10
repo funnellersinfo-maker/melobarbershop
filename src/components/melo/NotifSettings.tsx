@@ -323,7 +323,11 @@ export function MyProfileView({ user }: { user: SessionUser }) {
   const db = getDB();
   const barber = db.barbers.find((b) => b.id === user.id);
   if (!barber) return <EmptyState title="Perfil no encontrado" />;
-  const canEdit = !!barber.permissions["profile.edit"];
+  // 2.9 — tu propia tarjeta la editas TÚ siempre: la foto y el perfil del
+  // barbero son su presentación personal, no datos financieros del negocio.
+  // (Antes: si permissions venía vacío de una instalación vieja, el editor
+  // completo desaparecía y "no puedo subir mi foto ni guardar cambios".)
+  const canEdit = barber.permissions?.["profile.edit"] !== false;
 
   const posts = db.posts.filter((p) => p.barberId === user.id && !p.hidden && !p.removedAt);
   const reviews = db.comments.filter((c) => c.barberId === user.id && c.postId === null && !c.hidden && c.rating);
@@ -552,15 +556,23 @@ function BarberProfileEditor({ barber, onChanged }: { barber: ReturnType<typeof 
   async function saveProfile() {
     setBusy(true);
     try {
+      const now = new Date().toISOString(); // sello: sin esto el merge descarta la edición
       mutateDB((d) => {
         const b = d.barbers.find((x) => x.id === barber.id);
         if (!b) return;
         b.bio = bio.trim();
         b.specialty = specialty.trim();
         b.photo = photo;
+        b.updatedAt = now;
       });
+      audit("USER", barber.id, "UPDATE_PROFILE", "Barbero", { bio: barber.bio, specialty: barber.specialty, hasPhoto: !!barber.photo }, { bio: bio.trim(), specialty: specialty.trim(), hasPhoto: !!photo });
       onChanged();
-      toast({ title: "Perfil actualizado" });
+      toast({ title: "Perfil actualizado", description: "Tu foto y tu presentación ya son públicas en todos los dispositivos." });
+      // subir YA: que la foto no espere el debounce ni muera con la pestaña
+      try {
+        const { pushNow } = await import("@/lib/sync");
+        void pushNow();
+      } catch { /* build estático */ }
     } finally {
       setBusy(false);
     }

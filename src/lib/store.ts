@@ -259,6 +259,10 @@ export type Client = {
   theme: "light" | "dark" | "system";
   registeredByBarberId: string | null; // conversión: qué barbero lo registró (QR plataforma)
   notes: string; // notas internas del dueño (CRM)
+  /** 2.9 — El último corte del cliente en video/foto (dataURL comprimido):
+   *  el propio cliente lo graba o elige desde su app y se muestra en su
+   *  perfil. Máximo 1 activo (reemplazable) para no llenar el almacenamiento. */
+  myCutMedia?: { type: "IMAGE" | "VIDEO"; src: string; caption?: string } | null;
   blocked?: boolean; // 2.0: el dueño bloqueó la cuenta (no puede entrar a la app ni reservar)
   blockedAt?: string | null; // momento del bloqueo (mostrar en CRM)
   deletedAt?: string | null; // tombstone: cuenta eliminada (por el dueño o por el propio cliente) — el registro NO se borra físicamente para que sincronice entre dispositivos

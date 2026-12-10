@@ -22,7 +22,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { cn } from "@/lib/utils";
 import { cop } from "@/lib/money";
 import { fmtDateMedium, partsInBogota, MESES_CORTOS } from "@/lib/time";
-import {
+import { adjustClientRewards,
   setClientBlocked, deleteClientAccount, setMembershipStatus, updateClientAccount,
 } from "@/lib/engines/clients";
 import {
@@ -52,6 +52,7 @@ export function CrmView() {
   const members = db.memberships.filter((m) => m.status === "ACTIVE");
   const [q, setQ] = useState("");
   const [editFor, setEditFor] = useState<Client | null>(null);
+  const [rewardsFor, setRewardsFor] = useState<Client | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Client | null>(null);
   const [deletePhone, setDeletePhone] = useState("");
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -152,6 +153,13 @@ export function CrmView() {
                           <Pencil className="h-4 w-4" />
                         </button>
                         <button
+                          onClick={() => setRewardsFor(c)}
+                          title="Personalizar beneficios de este cliente"
+                          className="rounded-lg p-2 text-ink/50 transition hover:bg-brass/10 hover:text-brass-dark"
+                        >
+                          <Gift className="h-4 w-4" />
+                        </button>
+                        <button
                           onClick={() => toggleBlocked(c)}
                           title={c.blocked ? "Desbloquear: el cliente vuelve a poder entrar a la app y reservar" : "Bloquear: el cliente no podrá entrar a la app ni reservar (su historial queda intacto)"}
                           className={cn(
@@ -179,6 +187,8 @@ export function CrmView() {
       )}
 
       {editFor ? <EditClientDialog client={editFor} onClose={() => setEditFor(null)} /> : null}
+
+      {rewardsFor ? <ClientRewardsDialog client={rewardsFor} onClose={() => setRewardsFor(null)} /> : null}
 
       {deleted.length > 0 ? (
         <div className="mt-5">
@@ -239,6 +249,100 @@ export function CrmView() {
 }
 
 // ============================================================ FIDELIZACIÓN (RECOMPENSAS)
+// ============================================================ 2.9 BENEFICIOS POR CLIENTE (R6)
+function ClientRewardsDialog({ client, onClose }: { client: Client; onClose: () => void }) {
+  const [, force] = useState(0);
+  const db = getDB();
+  const catalog = db.rewards.filter((r) => r.active).sort((a, b) => a.requiredVisits - b.requiredVisits);
+  const grants = client.rewardsAvailable;
+  const [name, setName] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const actor = getSession()?.name ?? "Panel";
+
+  function run(op: "ADD" | "REMOVE" | "USE" | "CLEAR", opts: { grantId?: string; rewardId?: string; name?: string } = {}) {
+    setErr(null);
+    const res = adjustClientRewards(client.id, op, opts, actor);
+    if (!res.ok) { setErr(res.reason ?? "No se pudo aplicar"); return; }
+    force((n) => n + 1);
+  }
+
+  const active = grants.filter((g) => !g.usedAt);
+  const used = grants.filter((g) => g.usedAt);
+
+  return (
+    <Dialog open onOpenChange={(o) => (o ? undefined : onClose())}>
+      <DialogContent className="max-w-md">
+        <DialogHeader><DialogTitle>Beneficios de {client.firstName || client.phone}</DialogTitle></DialogHeader>
+        <p className="text-sm text-ink-soft">Agrega, quita o marca como usado lo que le corresponde a ESTE cliente: así premias su lealtad sin tocar las reglas generales.</p>
+
+        <div className="mt-3 grid gap-3">
+          <div className="grid gap-1">
+            <Label>Vigentes ({active.length})</Label>
+            {active.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-ink/15 px-3 py-4 text-center text-sm text-ink-soft">
+                Sin beneficios vigentes: agrégale uno del catálogo o crea uno a su medida.
+              </div>
+            ) : active.map((g) => (
+              <div key={g.rewardId} className="flex items-center justify-between rounded-xl border border-ink/10 bg-cream px-3 py-2">
+                <div className="text-sm font-medium">🎁 {g.name}</div>
+                <div className="flex gap-1">
+                  <Button size="sm" variant="outline" onClick={() => run("USE", { grantId: g.rewardId })}>Marcar usado</Button>
+                  <Button size="sm" variant="outline" className="border-red-200 text-red-600 hover:bg-red-50" onClick={() => run("REMOVE", { grantId: g.rewardId })}>Quitar</Button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {used.length > 0 ? (
+            <div className="grid gap-1">
+              <Label>Ya usados ({used.length})</Label>
+              {used.map((g) => (
+                <div key={g.rewardId} className="flex items-center justify-between rounded-xl border border-ink/5 bg-ivory px-3 py-1.5 text-xs text-ink-soft">
+                  <span>✓ {g.name}</span>
+                  <Button size="sm" variant="ghost" onClick={() => run("REMOVE", { grantId: g.rewardId })}>Borrar</Button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="grid gap-1">
+            <Label>Agregar del catálogo</Label>
+            <div className="flex flex-wrap gap-1.5">
+              {catalog.map((r) => (
+                <button
+                  key={r.id}
+                  onClick={() => run("ADD", { rewardId: r.id })}
+                  className="rounded-full border border-brass/40 bg-brass/10 px-3 py-1 text-xs font-medium text-brass-dark hover:bg-brass/20"
+                >
+                  + {r.name}
+                </button>
+              ))}
+              {catalog.length === 0 ? <span className="text-xs text-ink-soft">Sin recompensas en catálogo (Fidelización): crea una allí o usa el campo de abajo.</span> : null}
+            </div>
+          </div>
+
+          <div className="grid gap-1">
+            <Label>Crearle uno a su medida</Label>
+            <div className="flex gap-2">
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej: Barba gratis por ser cliente fiel" />
+              <Button disabled={!name.trim()} onClick={() => { run("ADD", { name }); setName(""); }} className="bg-melo text-ivory hover:bg-melo-dark">Agregar</Button>
+            </div>
+          </div>
+
+          {grants.length > 0 ? (
+            <button onClick={() => run("CLEAR")} className="text-xs font-medium text-red-500 hover:underline">Quitarle todos los beneficios</button>
+          ) : null}
+          {err ? <div className="rounded-lg bg-melo/10 p-2 text-sm text-melo-dark">{err}</div> : null}
+        </div>
+
+        <div className="mt-4 flex justify-end">
+          <Button onClick={onClose}>Listo</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // ============================================================ 2.9 EDITAR CONTACTO CRM
 function EditClientDialog({ client, onClose }: { client: Client; onClose: () => void }) {
   const [firstName, setFirstName] = useState(client.firstName);

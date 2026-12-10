@@ -94,7 +94,11 @@ export function AppShell({
   const unread = myNotifs.filter((n) => !n.read).length;
 
   const barberPerms = !isOwner ? (db.barbers.find((b) => b.id === user.id)?.permissions ?? {}) : {};
-  const perm = (k: string) => isOwner || !!barberPerms[k];
+  // 2.9 — igual que MyProfileView: "profile.edit" es la tarjeta personal del
+  // barbero y va por defecto; el dueño solo lo APAGA deliberadamente (false).
+  // Antes con permissions={} (instalación vieja) el barbero perdía el menú
+  // "Mi perfil" entero: no podía subir foto ni guardar su presentación.
+  const perm = (k: string) => (k === "profile.edit" ? !isOwner ? barberPerms[k] !== false : true : isOwner || !!barberPerms[k]);
 
   const items: Array<{ id: ViewId; label: string; icon: React.ReactNode; show: boolean }> = isOwner
     ? [

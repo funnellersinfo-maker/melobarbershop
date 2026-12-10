@@ -2,7 +2,7 @@
 // Página pública de MELO BARBERSHOP: contenido editable desde el panel del dueño
 // (hero con imagen/video/carrusel, horarios, membrete, FAQ) + wizard de reserva
 // que envía el resumen al WhatsApp del negocio + perfiles públicos de barberos.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getAdminData, getDB, deviceId, effectiveFooterHours, mutateDB, type Barber, type Service, type Post, type Comment, type Product } from "@/lib/store";
 import { slotsForService, createAppointment, isBarberDayClosed } from "@/lib/engines/booking";
 import { pullNow } from "@/lib/sync";
@@ -446,7 +446,11 @@ function HeroMediaBlock() {
 // ============================================================ PERFIL PÚBLICO DE BARBERO
 function BarberPublicProfile({ barber, onBack }: { barber: Barber; onBack: () => void }) {
   const [, force] = useState(0);
-  const [zoom, setZoom] = useState<{ src: string; i: number; total: number } | null>(null); // 2.7: lightbox de galería
+  // 2.9 — lightbox navegable: lista de fotos + índice actual; flechas ◀ ▶,
+  // teclado (←/→/Esc) y swipe táctil izquierda/derecha.
+  const [zoom, setZoom] = useState<{ list: Array<{ src: string; type: string }>; i: number } | null>(null);
+  const step = (d: number) =>
+    setZoom((z) => (z ? { ...z, i: (z.i + d + z.list.length) % z.list.length } : z));
   const db = getDB();
   const posts = db.posts.filter((p) => p.barberId === barber.id && !p.hidden && !p.removedAt);
   // 2.7 — GALERÍA: TODAS las fotos de sus trabajos (sin límite) en un mosaico
@@ -514,7 +518,7 @@ function BarberPublicProfile({ barber, onBack }: { barber: Barber; onBack: () =>
               {gallery.map((m, i) => (
                 <button
                   key={i}
-                  onClick={() => setZoom({ src: m.src, i, total: gallery.length })}
+                  onClick={() => setZoom({ list: gallery, i })}
                   className="group relative mb-2 block w-full overflow-hidden rounded-2xl ring-1 ring-brass/20 transition hover:ring-brass/60"
                   aria-label={`Ver foto ${i + 1} de ${gallery.length}`}
                 >
@@ -552,7 +556,7 @@ function BarberPublicProfile({ barber, onBack }: { barber: Barber; onBack: () =>
                           {m.type === "VIDEO" ? (
                             <video src={m.src} controls playsInline preload="none" className="max-h-96 w-full bg-ink object-contain" />
                           ) : (
-                            <img src={m.src} alt={`${post.caption || "Trabajo"} — foto ${i + 1}`} loading="lazy" className="max-h-96 w-full object-cover" onClick={() => setZoom({ src: m.src, i: 0, total: post.media.length })} />
+                            <img src={m.src} alt={`${post.caption || "Trabajo"} — foto ${i + 1}`} loading="lazy" className="max-h-96 w-full object-cover" onClick={() => setZoom({ list: post.media.map((x) => ({ src: x.src, type: x.type })), i: post.media.findIndex((x) => x.src === m.src) })} />
                           )}
                         </div>
                       ))}
@@ -609,26 +613,98 @@ function BarberPublicProfile({ barber, onBack }: { barber: Barber; onBack: () =>
           </div>
         </div>
 
-        {/* 2.7 — LIGHTBOX: foto a pantalla completa, elegante, se cierra al tocar */}
+        {/* 2.9 — LIGHTBOX NAVEGABLE: flechas, teclado y swipe táctil */}
         {zoom ? (
-          <div
-            className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/95 p-4 backdrop-blur-sm"
-            onClick={() => setZoom(null)}
-          >
-            <img src={zoom.src} alt={`Foto ${zoom.i + 1} de ${zoom.total}`} className="max-h-[88vh] max-w-full rounded-2xl object-contain shadow-2xl ring-1 ring-brass/30" />
-            <button
-              className="absolute right-4 top-4 rounded-full bg-white/10 px-3 py-1.5 text-sm font-medium text-ivory hover:bg-white/20"
-              onClick={() => setZoom(null)}
-              aria-label="Cerrar"
-            >
-              ✕
-            </button>
-            <span className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-white/10 px-4 py-1.5 text-xs font-medium text-ivory/90">
-              foto {zoom.i + 1} / {zoom.total} · toca para cerrar
-            </span>
-          </div>
+          <Lightbox
+            list={zoom.list}
+            index={zoom.i}
+            onClose={() => setZoom(null)}
+            onStep={(d) => step(d)}
+          />
         ) : null}
       </div>
+    </div>
+  );
+}
+
+// ============================================================ 2.9 LIGHTBOX NAVEGABLE
+// Foto a pantalla completa con navegación real: flechas ◀ ▶ (clic), teclado
+// (← → Esc) y deslizamiento táctil izquierda/derecha (swipe). Funciona con
+// la galería mosaico y con las fotos de cada publicación.
+function Lightbox({ list, index, onClose, onStep }: {
+  list: Array<{ src: string; type: string }>; index: number; onClose: () => void; onStep: (d: number) => void;
+}) {
+  // teclado: ← → para hojear, Esc para cerrar
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (e.key === "ArrowLeft") onStep(-1);
+      else if (e.key === "ArrowRight") onStep(1);
+      else if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [onStep, onClose]);
+
+  // swipe táctil: arrastrar >40px cambia de foto; un toque corto cierra
+  const touch = useRef<{ x: number; y: number } | null>(null);
+  const current = list[index] ?? list[0];
+  if (!current) return null;
+  const multi = list.length > 1;
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex select-none items-center justify-center bg-ink/95 p-4 backdrop-blur-sm"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onTouchStart={(e) => { const t = e.touches[0]; touch.current = { x: t.clientX, y: t.clientY }; }}
+      onTouchMove={(e) => {
+        if (!touch.current || !multi) return;
+        const t = e.touches[0];
+        const dx = t.clientX - touch.current.x;
+        if (Math.abs(dx) > 40) { onStep(dx < 0 ? 1 : -1); touch.current = { x: t.clientX, y: t.clientY }; }
+      }}
+      onTouchEnd={(e) => {
+        const t = e.changedTouches[0];
+        // un TOQUE corto (sin arrastre) cierra el visor — igual que antes
+        if (touch.current && Math.abs(t.clientX - touch.current.x) < 10 && Math.abs(t.clientY - touch.current.y) < 10) onClose();
+        touch.current = null;
+      }}
+    >
+      {current.type === "VIDEO" ? (
+        <video src={current.src} controls autoPlay playsInline className="max-h-[88vh] max-w-full rounded-2xl object-contain shadow-2xl ring-1 ring-brass/30" />
+      ) : (
+        <img src={current.src} alt={`Foto ${index + 1} de ${list.length}`} className="max-h-[88vh] max-w-full rounded-2xl object-contain shadow-2xl ring-1 ring-brass/30" />
+      )}
+
+      {/* flechas ◀ ▶ */}
+      {multi ? (
+        <>
+          <button
+            className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-white/10 p-3 text-ivory transition hover:bg-white/25 active:scale-95"
+            onClick={(e) => { e.stopPropagation(); onStep(-1); }}
+            aria-label="Foto anterior"
+          >
+            <ChevronLeft className="h-6 w-6" />
+          </button>
+          <button
+            className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-white/10 p-3 text-ivory transition hover:bg-white/25 active:scale-95"
+            onClick={(e) => { e.stopPropagation(); onStep(1); }}
+            aria-label="Foto siguiente"
+          >
+            <ChevronRight className="h-6 w-6" />
+          </button>
+        </>
+      ) : null}
+
+      <button
+        className="absolute right-4 top-4 rounded-full bg-white/10 px-3 py-1.5 text-sm font-medium text-ivory hover:bg-white/20"
+        onClick={() => onClose()}
+        aria-label="Cerrar"
+      >
+        ✕
+      </button>
+      <span className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-white/10 px-4 py-1.5 text-xs font-medium text-ivory/90">
+        {multi ? `foto ${index + 1} / ${list.length} — desliza o usa las flechas` : "toca para cerrar"}
+      </span>
     </div>
   );
 }
