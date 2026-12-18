@@ -9,6 +9,7 @@ import {
 } from "@/lib/store";
 import { LEVELS, barberLevel } from "@/components/melo/Dashboards";
 import { permissionState, playPreviewSound, setupNotificationPersistence, type NotifPermState } from "@/lib/notify-client";
+import { activateDevicePush, deactivateDevicePush, sendTestPush, devicePushState, isIOS, type DevicePushState } from "@/lib/push";
 import { SectionTitle, Chip } from "@/components/melo/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -61,6 +62,87 @@ function fileToDataURL(file: File, maxSize = 1600): Promise<string> {
     reader.onerror = () => reject(new Error("no se pudo leer"));
     reader.readAsDataURL(file);
   });
+}
+
+// ---------- 2.11 avisos push reales en ESTE celular (web push, app cerrada) ----------
+function OwnerPushCard() {
+  const [st, setSt] = useState<DevicePushState>({ supported: false, permission: "unsupported", active: false });
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => { setSt(devicePushState("OWNER")); }, []);
+
+  async function activar() {
+    setBusy(true);
+    try {
+      const r = await activateDevicePush("OWNER", "OWNER", "Dueño");
+      setSt(devicePushState("OWNER"));
+      if (r.ok) {
+        await sendTestPush("OWNER");
+        toast({ title: "Avisos activados", description: "Este celular recibirá las notificaciones de la barbería aunque la app esté cerrada." });
+      } else {
+        toast({ title: "No se pudo activar", description: r.error, variant: "destructive" });
+      }
+    } finally { setBusy(false); }
+  }
+
+  async function desactivar() {
+    setBusy(true);
+    try {
+      await deactivateDevicePush();
+      setSt(devicePushState("OWNER"));
+      toast({ title: "Avisos retirados", description: "Este celular ya no recibirá notificaciones push." });
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <SettingsCard icon={<Smartphone className="h-5 w-5" />} title="Avisos push en este celular (con la app cerrada)" desc="Actívalo en CADA dispositivo que uses (celular, tableta…): las reservas, cancelaciones y pagos llegan a la barra de notificaciones aunque la barbería no esté abierta en el navegador.">
+      <div className="grid gap-3">
+        {!st.supported ? (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-ink/10 bg-cream p-4">
+            <ShieldAlert className="h-6 w-6 text-warn" />
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-semibold">Este navegador no soporta avisos push</div>
+              <div className="text-xs text-ink-soft">Usa Chrome o Safari actualizado. En computador también funcionan.</div>
+            </div>
+          </div>
+        ) : (
+          <div className={cn(
+            "flex flex-wrap items-center gap-3 rounded-xl border p-4",
+            st.active ? "border-good/40 bg-good/5" : st.permission === "denied" ? "border-melo/40 bg-melo/10" : "border-warn/40 bg-warn/5"
+          )}>
+            {st.active ? <BellRing className="h-6 w-6 text-good" /> : st.permission === "denied" ? <ShieldAlert className="h-6 w-6 text-melo-dark" /> : <Smartphone className="h-6 w-6 text-warn" />}
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-semibold">
+                {st.active ? "Avisos activados en este dispositivo ✔" : st.permission === "denied" ? "Notificaciones bloqueadas en este navegador" : "Avisos sin activar en este dispositivo"}
+              </div>
+              <div className="text-xs text-ink-soft">
+                {st.permission === "denied"
+                  ? "Desbloquéalas desde el candado de la barra de direcciones y vuelve a intentarlo."
+                  : st.active
+                    ? "Llegan reservas, cancelaciones y pagos en tiempo real. Los clientes reciben además su recordatorio de cita."
+                    : "Un toque y listo: el celular queda registrado en la barbería."}
+              </div>
+            </div>
+            {st.active ? (
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" disabled={busy} onClick={async () => { setBusy(true); try { const r = await sendTestPush("OWNER"); toast(r.ok ? { title: "Aviso enviado", description: "Mira la barra de notificaciones del celular." } : { title: "No se pudo enviar", description: r.error, variant: "destructive" }); } finally { setBusy(false); } }}>
+                  Probar
+                </Button>
+                <Button size="sm" variant="outline" disabled={busy} onClick={desactivar}>Desactivar</Button>
+              </div>
+            ) : (
+              <Button size="sm" className="bg-ink text-ivory" disabled={busy} onClick={activar}>{busy ? "Activando…" : "Activar"}</Button>
+            )}
+          </div>
+        )}
+        <div className="text-xs text-ink-soft">
+          {isIOS()
+            ? "En iPhone/iPad: agrega la barbería a tu pantalla de inicio (botón Compartir → “En pantalla de inicio”) y ábrela desde ahí para recibir los avisos."
+            : "En Android/Chrome funciona directo desde el navegador. En iPhone/iPad requiere agregar la app a la pantalla de inicio (regla de Apple)."}
+        </div>
+      </div>
+    </SettingsCard>
+  );
 }
 
 export function SettingsView() {
@@ -466,6 +548,9 @@ export function SettingsView() {
           </div>
         </div>
       </SettingsCard>
+
+      {/* 2.11 — avisos push reales en ESTE dispositivo */}
+      <OwnerPushCard />
 
       <div className="mt-4 flex justify-end">
         <Button onClick={save} disabled={busy} size="lg" className="bg-good hover:bg-good/85 text-ivory">

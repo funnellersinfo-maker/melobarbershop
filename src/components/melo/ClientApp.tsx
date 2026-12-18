@@ -24,6 +24,7 @@ import { setClientCutMedia,
   subscribeMembership, customPackagePrice, deleteClientAccount,
 } from "@/lib/engines/clients";
 import { slotsForService, createAppointment, isBarberDayClosed, rescheduleAppointment } from "@/lib/engines/booking";
+import { activateDevicePush, deactivateDevicePush, sendTestPush, devicePushState, isIOS } from "@/lib/push";
 import {
   Sparkles, CalendarDays, History as HistoryIcon, Gift, ShoppingBag, Star, X,
   CheckCircle2, ChevronLeft, ChevronRight, Sun, Moon, LogOut, Bell,
@@ -261,6 +262,8 @@ export function ClientApp({ onExit }: { onExit: () => void }) {
                 </div>
               );
             })()}
+            {/* 2.11 — activar avisos push reales en este celular */}
+            <ClientPushCard client={client} dark={dark} />
           </div>
         </div>
       ) : null}
@@ -852,6 +855,72 @@ function ClientHistory({ client, dark }: { client: Client; dark: boolean }) {
 }
 
 // ============================================================ D. BENEFICIOS Y RECOMPENSAS
+// ============================================================ 2.11 AVISOS PUSH EN ESTE CELULAR
+// El cliente activa los avisos REALES (barra de notificaciones) desde su
+// panel de notificaciones: recordatorio ~20 min antes de su cita + las
+// notificaciones que le llegan del panel. Cada dispositivo se registra solo.
+function ClientPushCard({ client, dark }: { client: Client; dark: boolean }) {
+  const uid = `CLIENT:${client.id}`;
+  const [st, setSt] = useState(devicePushState(uid));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const card = dark ? "border-brass/20 bg-white/5" : "border-ink/10 bg-white";
+
+  useEffect(() => { setSt(devicePushState(uid)); }, [uid]);
+  if (!st.supported) return null; // navegador sin soporte: no molestar
+
+  async function toggle() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      if (st.active) {
+        await deactivateDevicePush();
+        setSt(devicePushState(uid));
+        setMsg("Listo: este celular ya no recibirá avisos.");
+      } else {
+        const nombre = [client.firstName, client.lastName].filter(Boolean).join(" ") || client.phone;
+        const r = await activateDevicePush(uid, "CLIENT", nombre);
+        if (r.ok) {
+          setSt(devicePushState(uid));
+          setMsg("¡Listo! Te avisamos ~20 minutos antes de tu cita.");
+          await sendTestPush(uid).catch(() => {});
+        } else {
+          setMsg(r.error || "No se pudo activar.");
+        }
+      }
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div className={cn("mt-2 rounded-xl border p-3", card)}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-xs font-semibold">📲 Avisos de tus citas en este celular</div>
+          <div className="mt-0.5 text-[10px] leading-snug opacity-60">
+            {st.active
+              ? "Activados: te avisamos en la barra de notificaciones ~20 minutos antes de cada cita."
+              : "Recibe un aviso en tu celular ~20 minutos antes de tu cita (funciona con la app cerrada)."}
+          </div>
+        </div>
+        <button
+          onClick={toggle}
+          disabled={busy}
+          className={cn("shrink-0 rounded-full px-3 py-1.5 text-[10px] font-semibold transition active:scale-95",
+            st.active ? "border border-brass/40 text-brass hover:bg-brass/10" : "bg-brass text-[#15100c]")}
+        >
+          {busy ? "…" : st.active ? "Desactivar" : "Activar"}
+        </button>
+      </div>
+      {isIOS() && !st.active ? (
+        <div className="mt-2 text-[10px] leading-snug opacity-60">
+          En iPhone: agrega la app a tu pantalla de inicio (Compartir → “En pantalla de inicio”) y ábrela desde ahí para recibir los avisos.
+        </div>
+      ) : null}
+      {msg ? <div className="mt-2 text-[10px] leading-snug opacity-70">{msg}</div> : null}
+    </div>
+  );
+}
+
 // ============================================================ 2.10 REPROGRAMAR MI CITA
 // El cliente cambia la FECHA o la HORA de una cita ya agendada (mismo
 // barbero, mismo servicio). Reutiliza rescheduleAppointment del motor: mismas
